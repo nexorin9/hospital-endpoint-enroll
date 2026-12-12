@@ -1,0 +1,285 @@
+<!doctype html>
+<!--
+  internal/panel/enroll.html — 终端配置接入管家 · 接入向导
+
+  提交后流程：
+    1) fetch POST /api/v1/endpoints  触发 5 段接入流水线，返回 201
+       + EnrollResponse{endpoint_id, config_version, ...}
+    2) EventSource 订阅 /api/v1/events，等待 5 个 SSE 事件
+       （enroll_started / reading_fingerprint / classified /
+        transformed / registered）依次到达；按阶段把 5 段文案
+       写进 <ol id="progress"> 列表项
+    3) registered 到达后展示 endpoint_id + config_version，并显示
+       "前往列表页"链接
+
+  5 段文案（与 spec §4 触发 A 保持一致）：
+    已收到接入请求 / 已读到指纹 / 已分类 / 已连通堡垒机 / 已写注册
+  其中 stage 2 (manifest_inferred) 在 SSE 链路上被 handler 故意吸收
+  （internal/api/handlers_endpoint.go doc 注释：panel UI 与 stage 1 合
+  并为一个"读取设备"spinner），故面板只看到 5 条，不是 6 条。
+
+  表单字段（与 EnrollRequest 完全一致；DisallowUnknownFields 会拒掉
+  多余字段，故前端必须只发这 4 个键）：
+    serial_no        : 设备外壳银色贴纸 S/N 开头 SER-
+    asset_no         : 院内资产编号（CMDB 一致）
+    bastion_account  : 堡垒机账户（已与设备绑定的运维账号）
+    endpoint_class   : workstation | mobile_cart | reader | printer
+-->
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="endpoint-schema-version" content="1.4.0">
+  <title>终端配置接入管家 · 新终端接入</title>
+  <link rel="stylesheet" href="/static/panel.css">
+  <style>
+    body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f6f7f9; color: #1f1f1f; }
+    header { background: #0b3b8a; color: #fff; padding: 12px 24px; }
+    header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    header a.back { color: #cfe0ff; margin-left: 12px; text-decoration: none; font-size: 14px; }
+    main { max-width: 720px; margin: 24px auto; padding: 0 24px; }
+    .card { background: #fff; border: 1px solid #e2e5ea; border-radius: 6px; padding: 20px 24px; margin-bottom: 20px; }
+    h2 { margin-top: 0; font-size: 16px; }
+    label { display: block; margin: 14px 0 4px; font-size: 13px; color: #444; }
+    label .req { color: #c0392b; margin-left: 4px; }
+    input, select { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 14px; border: 1px solid #c8ccd2; border-radius: 4px; background: #fff; }
+    input:focus, select:focus { outline: 2px solid #1f7ad6; outline-offset: -1px; border-color: #1f7ad6; }
+    .hint { font-size: 12px; color: #888; margin-top: 4px; }
+    .actions { margin-top: 20px; display: flex; gap: 12px; align-items: center; }
+    button.primary { background: #1f7ad6; color: #fff; padding: 8px 22px; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; }
+    button.primary:disabled { background: #a4c2e2; cursor: not-allowed; }
+    button.secondary { background: #fff; color: #1f7ad6; padding: 8px 18px; border: 1px solid #1f7ad6; border-radius: 4px; font-size: 14px; cursor: pointer; }
+    .err { color: #c0392b; font-size: 13px; margin-top: 8px; }
+    .ok { color: #1e6e36; font-size: 13px; }
+    ol.progress { list-style: none; padding: 0; margin: 0; }
+    ol.progress li { padding: 8px 12px; border-left: 3px solid #d0d5dc; background: #fafbfc; margin-bottom: 6px; font-size: 14px; color: #888; border-radius: 0 4px 4px 0; transition: background 0.2s, border-color 0.2s, color 0.2s; }
+    ol.progress li.done { background: #e6f4ea; border-left-color: #2ea44f; color: #1e6e36; }
+    ol.progress li.current { background: #e8f0fe; border-left-color: #1f7ad6; color: #1a4b8a; font-weight: 500; }
+    ol.progress li.failed { background: #fde8e8; border-left-color: #d63a3a; color: #8a1a1a; }
+    .result { background: #f6f7f9; border: 1px dashed #c8ccd2; padding: 12px 16px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .result .k { color: #888; }
+    .noscript { background: #fff3e0; border-left: 4px solid #f0c674; padding: 12px 16px; margin: 16px 0; font-size: 14px; color: #8a4b08; border-radius: 0 4px 4px 0; }
+  </style>
+</head>
+<body x-data="enrollForm()" x-init="init()">
+  <header>
+    <h1>新终端接入</h1>
+    <a class="back" href="/">返回列表</a>
+  </header>
+
+  <main>
+    <noscript>
+      <div class="noscript">
+        当前浏览器未启用 JavaScript：接入向导的 5 段进度展示、EventSource
+        SSE 推流和按钮防重复点击均依赖 JavaScript。请启用 JS 后重试
+        （依赖 Alpine.js CDN，离线环境将无法使用动态功能）。
+      </div>
+    </noscript>
+
+    <section class="card" id="form-card" x-show="!done">
+      <h2>录入终端接入信息</h2>
+      <p class="hint" style="margin-top:0">提交后将进入 5 段接入流水线（约 5–15 分钟），每段有独立 SSE 推流事件。</p>
+
+      <form @submit.prevent="submit()">
+        <label>序列号 serial_no<span class="req">*</span></label>
+        <input name="serial_no" x-model="form.serial_no" required autocomplete="off" placeholder="例：SER-XXXXXXXX">
+        <div class="hint">终端外壳银色贴纸 S/N 开头 SER-；本字段必填且 trim 后非空。</div>
+
+        <label>资产编号 asset_no<span class="req">*</span></label>
+        <input name="asset_no" x-model="form.asset_no" required autocomplete="off" placeholder="例：<EXAMPLE_ASSET_NO>">
+        <div class="hint">与院内 CMDB 资产编号一致；本字段必填。</div>
+
+        <label>堡垒机账户 bastion_account<span class="req">*</span></label>
+        <input name="bastion_account" x-model="form.bastion_account" required autocomplete="off" placeholder="例：bastion-ops-zhang">
+        <div class="hint">已与设备绑定的运维堡垒机账户（不是终端本地账号）。</div>
+
+        <label>终端分类 endpoint_class<span class="req">*</span></label>
+        <select name="endpoint_class" x-model="form.endpoint_class" required>
+          <option value="">请选择</option>
+          <option value="workstation">workstation（医生站）</option>
+          <option value="mobile_cart">mobile_cart（移动推车）</option>
+          <option value="reader">reader（扫码枪 / RFID 读取器）</option>
+          <option value="printer">printer（自助打印终端）</option>
+        </select>
+        <div class="hint">决定适配策略与 IP 白名单分组；提交后不可在此界面修改，需走「改配置」流程。</div>
+
+        <div class="err" x-show="errMsg" x-text="errMsg"></div>
+
+        <div class="actions">
+          <button class="primary" type="submit" :disabled="submitting" x-text="submitting ? '正在接入...' : '开始接入'"></button>
+          <button class="secondary" type="button" @click="resetForm()" :disabled="submitting">重置</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" x-show="submitting || done">
+      <h2>5 段接入进度</h2>
+      <ol class="progress" id="progress">
+        <li :class="stageClass('enroll_started')"      :id="'s-enroll_started'">已收到接入请求</li>
+        <li :class="stageClass('reading_fingerprint')" :id="'s-reading_fingerprint'">已读到指纹</li>
+        <li :class="stageClass('classified')"          :id="'s-classified'">已分类</li>
+        <li :class="stageClass('transformed')"         :id="'s-transformed'">已连通堡垒机</li>
+        <li :class="stageClass('registered')"          :id="'s-registered'">已写注册</li>
+      </ol>
+      <div class="err" x-show="sseErr" x-text="sseErr"></div>
+    </section>
+
+    <section class="card" x-show="done">
+      <h2>接入完成</h2>
+      <div class="result">
+        <div><span class="k">endpoint_id：</span><span x-text="result.endpoint_id"></span></div>
+        <div><span class="k">config_version：</span><span x-text="result.config_version"></span></div>
+        <div><span class="k">serial_no：</span><span x-text="result.serial_no"></span></div>
+        <div><span class="k">asset_no：</span><span x-text="result.asset_no"></span></div>
+        <div><span class="k">endpoint_class：</span><span x-text="result.endpoint_class"></span></div>
+      </div>
+      <p class="hint" style="margin-top:12px">本终端已写入 <code>endpoint_registry</code>（1 行注册 + 1 条 <code>endpoint_config_event</code>，<code>prev_yaml=NULL</code> 表示首次接入）。请到列表页确认其进入 <code>pending</code> 组，并由信息科 ack 后切到 <code>connected</code>。</p>
+      <div class="actions">
+        <a class="primary" href="/" style="background:#1f7ad6;color:#fff;padding:8px 22px;border-radius:4px;text-decoration:none">前往列表页</a>
+        <button class="secondary" type="button" @click="resetAll()">再接一台</button>
+      </div>
+    </section>
+  </main>
+
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+  <script>
+    // 5 段进度文案（与 handlers_endpoint.go 推的 5 个 SSE 事件一一对应）。
+    // 顺序：enroll_started → reading_fingerprint → classified →
+    //       transformed → registered。stage 2 (manifest_inferred) 在
+    // SSE 链路上被 handler 故意吸收（与 stage 1 合并为一个 "读取设备"
+    // spinner），故面板只展示 5 条。
+    const STAGES = [
+      'enroll_started',
+      'reading_fingerprint',
+      'classified',
+      'transformed',
+      'registered'
+    ];
+
+    function enrollForm() {
+      return {
+        form: { serial_no: '', asset_no: '', bastion_account: '', endpoint_class: '' },
+        submitting: false,
+        done: false,
+        errMsg: '',
+        sseErr: '',
+        result: {},
+        // reached: Set<string> —— 已收到 SSE 事件的 stage 名
+        // failed: boolean —— 任一阶段 fail 则全段标红
+        reached: new Set(),
+        failed: false,
+        init() {
+          // noop：组件挂载即可；后续依赖 @submit.prevent 进入 submit
+        },
+        stageClass(stage) {
+          if (this.failed && !this.reached.has(stage)) return '';
+          if (this.reached.has(stage)) return 'done';
+          // 当前正在跑的阶段 = 最早一个未到达的 stage
+          const idx = STAGES.indexOf(stage);
+          const next = STAGES.find(s => !this.reached.has(s));
+          if (next && STAGES.indexOf(next) === idx) return 'current';
+          return '';
+        },
+        resetForm() {
+          this.form = { serial_no: '', asset_no: '', bastion_account: '', endpoint_class: '' };
+          this.errMsg = '';
+        },
+        resetAll() {
+          this.resetForm();
+          this.reached = new Set();
+          this.failed = false;
+          this.done = false;
+          this.result = {};
+          this.sseErr = '';
+        },
+        async submit() {
+          this.errMsg = '';
+          // 前端再 trim 一遍：handler 也 trim，但前端先 trim 可以
+          // 提前给出空字段提示，不需要白跑一次 400。
+          const payload = {
+            serial_no: this.form.serial_no.trim(),
+            asset_no: this.form.asset_no.trim(),
+            bastion_account: this.form.bastion_account.trim(),
+            endpoint_class: this.form.endpoint_class.trim()
+          };
+          for (const k of ['serial_no', 'asset_no', 'bastion_account', 'endpoint_class']) {
+            if (!payload[k]) {
+              this.errMsg = '字段 ' + k + ' 不能为空';
+              return;
+            }
+          }
+          this.submitting = true;
+          this.reached = new Set();
+          this.failed = false;
+          try {
+            const r = await fetch('/api/v1/endpoints', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (r.status === 422) {
+              // handler 返回 enroll_failed：流水线跑挂；标记 failed，
+              // 由 panel 后续 SSE 事件自然更新各 stage 状态。
+              this.errMsg = '接入失败：5 段流水线异常（HTTP 422）';
+              this.failed = true;
+              return;
+            }
+            if (!r.ok) {
+              let msg = 'HTTP ' + r.status;
+              try { const b = await r.json(); if (b && b.error) msg = b.error; } catch (_) {}
+              this.errMsg = '请求失败：' + msg;
+              return;
+            }
+            const body = await r.json();
+            this.result = body;
+            // 监听 SSE：5 个 stage 全部到达或任一失败时关流。
+            this.openSSE();
+          } catch (e) {
+            this.errMsg = '网络错误：' + (e && e.message ? e.message : String(e));
+          } finally {
+            // submitting 不在 200 分支关闭 —— 等 registered 到达才关
+            // （用户视觉上保持"接入中..."直至 5 段全部完成）
+            if (this.failed) this.submitting = false;
+          }
+        },
+        openSSE() {
+          if (typeof EventSource === 'undefined') {
+            // 浏览器极旧 / CDN 不可达：fallback 直接等 5s 后视为完成
+            // （后端一定写完了；只是面板看不到进度文案）
+            this.sseErr = '当前浏览器不支持 EventSource；进度展示降级，5 秒后自动跳列表页';
+            setTimeout(() => { window.location.href = '/'; }, 5000);
+            return;
+          }
+          const es = new EventSource('/api/v1/events');
+          let closeAfterRegistered = false;
+          es.addEventListener('enroll_started', () => { this.reached.add('enroll_started'); });
+          es.addEventListener('reading_fingerprint', () => { this.reached.add('reading_fingerprint'); });
+          es.addEventListener('classified', () => { this.reached.add('classified'); });
+          es.addEventListener('transformed', () => { this.reached.add('transformed'); });
+          es.addEventListener('registered', () => {
+            this.reached.add('registered');
+            this.submitting = false;
+            this.done = true;
+            closeAfterRegistered = true;
+            es.close();
+          });
+          es.addEventListener('enroll_failed', () => {
+            this.failed = true;
+            this.submitting = false;
+            this.errMsg = '5 段流水线中某段失败；请查看服务 logs/audit.log';
+            es.close();
+          });
+          // 兜底：30 秒内未收到 registered 视为超时，关流并提示
+          setTimeout(() => {
+            if (!closeAfterRegistered && !this.reached.has('registered')) {
+              this.sseErr = '进度推送超时（30s），请到列表页查看本终端是否已落库';
+              es.close();
+              this.submitting = false;
+            }
+          }, 30000);
+        }
+      };
+    }
+  </script>
+</body>
+</html>

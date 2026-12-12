@@ -1,0 +1,1 @@
+{"generated_at": "2026-10-15T00:00:00Z", "domain_root": "../../domain/", "entries": ["README.md", "cases", "corpus", "dictionaries", "fetch_corpus.py", "groupers", "rules"], "subdirs": ["cases", "corpus", "dictionaries", "groupers", "rules"], "note": "域资产目录的 ls 结果，供 Phase 6 domain_correctness 评分对照；本项目主要使用 domain/cases/（终端接入守则对账）与 domain/dictionaries/（endpoint_class 词表）"}

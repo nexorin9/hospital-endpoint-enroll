@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chaosforge.dev/schemas/modelgateway/ack.v1.json",
+  "title": "AckResult",
+  "description": "Structured output for the enrollment ack dialog. The model must phrase the three enrollment guardrails into a short, polite reminder tied to the specific endpoint. Fallback templates (fallback.go) produce values that satisfy this schema so downstream code is schema-agnostic.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["endpoint_id", "op", "message"],
+  "properties": {
+    "endpoint_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "endpoint_id (sha256 hex 64 chars) the message is about. Must echo the requesting endpoint."
+    },
+    "op": {
+      "type": "string",
+      "enum": ["ack_dialog", "ack_reminder"],
+      "description": "ack_dialog = full three-rule reminder; ack_reminder = short follow-up nudge after operator already saw the dialog once."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 200,
+      "description": "Chinese-language reminder that names the three guardrails: (1) 人脸脱敏 by default; (2) 查体终端不外发可识别患者信息; (3) 改配置前需二次审批."
+    }
+  }
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=终端配置接入管家 (hospital-endpoint-enroll)
+Documentation=file:/opt/hospital-endpoint-enroll/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=heo
+Group=heo
+WorkingDirectory=/opt/hospital-endpoint-enroll
+EnvironmentFile=/etc/hospital-endpoint-enroll.env
+ExecStart=/opt/hospital-endpoint-enroll/bin/hospital-endpoint-enroll serve --addr 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hospital-endpoint-enroll /var/log/hospital-endpoint-enroll
+
+[Install]
+WantedBy=multi-user.target

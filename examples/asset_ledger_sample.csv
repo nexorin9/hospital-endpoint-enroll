@@ -1,0 +1,7 @@
+﻿序号,serial_no,资产编号,终端类别,bastion_account,备注
+1,SN-DEMO-0001,ZC-DEMO-0001,self_service,ops-demo-01,正常接入-自助终端
+2,SN-DEMO-0002,ZC-DEMO-0002,checkup,ops-demo-02,正常接入-查体终端
+3,SN-DEMO-0003-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,ZC-DEMO-0003,print,ops-demo-03,超长字段脏行-序列号超过64字节
+4,,ZC-DEMO-0004,iot,ops-demo-04,空值脏行-序列号缺失
+5,SN-DEMO-0005,ZC-DEMO-0005,super_device,ops-demo-05,格式不符脏行-类别不在四态枚举内
+6,SN-DEMO-0006,ZC-DEMO-0006,iot,,空值脏行-堡垒机账号缺失

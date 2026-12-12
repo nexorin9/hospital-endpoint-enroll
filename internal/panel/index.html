@@ -1,0 +1,211 @@
+<!doctype html>
+<!--
+  internal/panel/index.html — 终端配置接入管家 · 列表页
+
+  设计参考（来自 GITHUB_CODE_REF.md）：
+    - app/ui/app/src/routes/index.tsx 的 "beforeLoad + redirect" 模式已由
+      static/app.js 的探针承担：先 GET /api/v1/endpoint-registry/settings
+      校验 MIN_CONFIG_VERSION，过低则跳 /upgrade.html。本页面假定 caller
+      已经过那一关。
+    - app/ui/app/src/components/IntegrationConnectButton.tsx 的 4 态
+      (connected / busy / progress / label) + aria-busy + aria-pressed
+      + role="status" + aria-live="polite" 模式被原样照搬到每张终端卡片
+      的"接入状态"按钮。
+
+  模板字段（4 项必现，与 spec §3 / EndpointSummary 一致）：
+    - endpoint_class        : 终端分类
+    - current_state         : 五态之一（pending/connected/checking/disconnected/disabled）
+    - last_seen_at          : 最近一次心跳；空字符串 = "尚未上线"
+    - endpoint_config_version : 该终端当前的 config_version
+
+  五分组顺序（与 internal/api/handlers_endpoint.go 的 allStates 一致）：
+    pending → connected → checking → disconnected → disabled
+
+  无 JS / Alpine.js CDN 不可达时：降级为只读静态分组（无 5 段动态进度、
+  无 SSE 推流，按钮为静态 "label" 形态）。
+-->
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="endpoint-schema-version" content="1.4.0">
+  <title>终端配置接入管家 · 终端列表</title>
+  <link rel="stylesheet" href="/static/panel.css">
+  <style>
+    /* 列表页只读 reset —— 升级页 (upgrade.html) 有自己的 reset，
+       此处不复用，避免任一页面 CSS 变更时互相影响。 */
+    body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f6f7f9; color: #1f1f1f; }
+    header { background: #0b3b8a; color: #fff; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+    header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    header .total { background: rgba(255,255,255,0.18); padding: 2px 10px; border-radius: 12px; font-size: 13px; }
+    header a.cta { margin-left: auto; background: #1f7ad6; color: #fff; padding: 6px 14px; border-radius: 4px; text-decoration: none; font-size: 14px; }
+    header a.cta:hover { background: #155fa8; }
+    main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
+    .group { background: #fff; border: 1px solid #e2e5ea; border-radius: 6px; margin-bottom: 20px; }
+    .group h2 { margin: 0; padding: 12px 16px; font-size: 15px; border-bottom: 1px solid #e2e5ea; display: flex; align-items: center; gap: 10px; }
+    .group h2 .count { background: #eef0f3; color: #555; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+    .group.pending   h2 { border-left: 4px solid #f0c674; }
+    .group.connected h2 { border-left: 4px solid #2ea44f; }
+    .group.checking  h2 { border-left: 4px solid #1f7ad6; }
+    .group.disconnected h2 { border-left: 4px solid #d63a3a; }
+    .group.disabled  h2 { border-left: 4px solid #888; }
+    .row { display: grid; grid-template-columns: 1.4fr 1fr 1fr 0.8fr auto; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f0f1f3; align-items: center; }
+    .row:last-child { border-bottom: none; }
+    .row .id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #555; }
+    .row .meta { color: #666; font-size: 13px; }
+    .row .meta .k { color: #888; margin-right: 4px; }
+    .row .meta .v { color: #1f1f1f; }
+    /* 4 态按钮 (IntegrationConnectButton 风格) */
+    .btn-state { display: inline-block; min-width: 96px; padding: 4px 12px; border-radius: 4px; font-size: 13px; font-weight: 500; text-align: center; border: 1px solid transparent; cursor: default; user-select: none; }
+    .btn-state.connected   { background: #e6f4ea; color: #1e6e36; border-color: #2ea44f; }
+    .btn-state.busy        { background: #fff3e0; color: #8a4b08; border-color: #f0c674; }
+    .btn-state.progress    { background: #e8f0fe; color: #1a4b8a; border-color: #1f7ad6; }
+    .btn-state.label       { background: #f0f0f0; color: #666; border-color: #ccc; }
+    .empty { padding: 24px 16px; color: #999; font-size: 13px; text-align: center; }
+    .nowarn { color: #888; }
+    .noscript { background: #fff3e0; border-left: 4px solid #f0c674; padding: 12px 16px; margin: 16px 0; font-size: 14px; color: #8a4b08; border-radius: 0 4px 4px 0; }
+  </style>
+</head>
+<body x-data="endpointList()" x-init="load()">
+  <header>
+    <h1>终端配置接入管家</h1>
+    <span class="total" id="hdr-total">共 ? 台</span>
+    <a class="cta" href="/enroll.html">+ 新终端接入</a>
+  </header>
+
+  <main>
+    <noscript>
+      <div class="noscript">
+        当前浏览器未启用 JavaScript：列表已按服务端渲染的初始快照展示，
+        不会自动刷新；如需实时心跳推送与一键接入操作，请启用 JavaScript
+        （依赖 Alpine.js CDN，离线环境将无法使用动态功能）。
+      </div>
+    </noscript>
+
+    <!-- 5 分组；顺序与 internal/api/handlers_endpoint.go 的 allStates 一致 -->
+    <section class="group pending"   data-state="pending"      x-show="!loading || groups.pending.length">
+      <h2>待确认 <span class="count" x-text="groups.pending.length">0</span></h2>
+      <template x-for="row in groups.pending" :key="row.endpoint_id">
+        <div class="row">
+          <div>
+            <div class="id" x-text="row.endpoint_id"></div>
+            <div class="meta"><span class="k">S/N</span><span class="v" x-text="row.serial_no"></span></div>
+          </div>
+          <div class="meta"><span class="k">分类</span><span class="v" x-text="row.endpoint_class"></span></div>
+          <div class="meta"><span class="k">config_version</span><span class="v" x-text="row.config_version || '-'"></span></div>
+          <div class="meta"><span class="k">最近心跳</span><span class="v" x-text="row.last_seen_at || '尚未上线'"></span></div>
+          <span class="btn-state progress" role="status" aria-live="polite" aria-busy="true" aria-pressed="false">等待确认</span>
+        </div>
+      </template>
+      <div class="empty" x-show="!groups.pending.length">暂无待确认终端。</div>
+    </section>
+
+    <section class="group connected" data-state="connected" x-show="!loading || groups.connected.length">
+      <h2>已接入 <span class="count" x-text="groups.connected.length">0</span></h2>
+      <template x-for="row in groups.connected" :key="row.endpoint_id">
+        <div class="row">
+          <div>
+            <div class="id" x-text="row.endpoint_id"></div>
+            <div class="meta"><span class="k">S/N</span><span class="v" x-text="row.serial_no"></span></div>
+          </div>
+          <div class="meta"><span class="k">分类</span><span class="v" x-text="row.endpoint_class"></span></div>
+          <div class="meta"><span class="k">config_version</span><span class="v" x-text="row.config_version || '-'"></span></div>
+          <div class="meta"><span class="k">最近心跳</span><span class="v" x-text="row.last_seen_at || '尚未上线'"></span></div>
+          <span class="btn-state connected" role="status" aria-live="polite" aria-busy="false" aria-pressed="true">已接入</span>
+        </div>
+      </template>
+      <div class="empty" x-show="!groups.connected.length">暂无已接入终端。</div>
+    </section>
+
+    <section class="group checking" data-state="checking" x-show="!loading || groups.checking.length">
+      <h2>校验中 <span class="count" x-text="groups.checking.length">0</span></h2>
+      <template x-for="row in groups.checking" :key="row.endpoint_id">
+        <div class="row">
+          <div>
+            <div class="id" x-text="row.endpoint_id"></div>
+            <div class="meta"><span class="k">S/N</span><span class="v" x-text="row.serial_no"></span></div>
+          </div>
+          <div class="meta"><span class="k">分类</span><span class="v" x-text="row.endpoint_class"></span></div>
+          <div class="meta"><span class="k">config_version</span><span class="v" x-text="row.config_version || '-'"></span></div>
+          <div class="meta"><span class="k">最近心跳</span><span class="v" x-text="row.last_seen_at || '尚未上线'"></span></div>
+          <span class="btn-state busy" role="status" aria-live="polite" aria-busy="true" aria-pressed="false">校验中</span>
+        </div>
+      </template>
+      <div class="empty" x-show="!groups.checking.length">暂无校验中终端。</div>
+    </section>
+
+    <section class="group disconnected" data-state="disconnected" x-show="!loading || groups.disconnected.length">
+      <h2>已失联 <span class="count" x-text="groups.disconnected.length">0</span></h2>
+      <template x-for="row in groups.disconnected" :key="row.endpoint_id">
+        <div class="row">
+          <div>
+            <div class="id" x-text="row.endpoint_id"></div>
+            <div class="meta"><span class="k">S/N</span><span class="v" x-text="row.serial_no"></span></div>
+          </div>
+          <div class="meta"><span class="k">分类</span><span class="v" x-text="row.endpoint_class"></span></div>
+          <div class="meta"><span class="k">config_version</span><span class="v" x-text="row.config_version || '-'"></span></div>
+          <div class="meta"><span class="k">最近心跳</span><span class="v" x-text="row.last_seen_at || '尚未上线'"></span></div>
+          <span class="btn-state busy" role="status" aria-live="polite" aria-busy="true" aria-pressed="false">已失联</span>
+        </div>
+      </template>
+      <div class="empty" x-show="!groups.disconnected.length">暂无失联终端。</div>
+    </section>
+
+    <section class="group disabled" data-state="disabled" x-show="!loading || groups.disabled.length">
+      <h2>已撤除 <span class="count" x-text="groups.disabled.length">0</span></h2>
+      <template x-for="row in groups.disabled" :key="row.endpoint_id">
+        <div class="row">
+          <div>
+            <div class="id" x-text="row.endpoint_id"></div>
+            <div class="meta"><span class="k">S/N</span><span class="v" x-text="row.serial_no"></span></div>
+          </div>
+          <div class="meta"><span class="k">分类</span><span class="v" x-text="row.endpoint_class"></span></div>
+          <div class="meta"><span class="k">config_version</span><span class="v" x-text="row.config_version || '-'"></span></div>
+          <div class="meta"><span class="k">最近心跳</span><span class="v" x-text="row.last_seen_at || '尚未上线'"></span></div>
+          <span class="btn-state label" role="status" aria-live="polite" aria-busy="false" aria-pressed="false">已撤除</span>
+        </div>
+      </template>
+      <div class="empty" x-show="!groups.disabled.length">暂无已撤除终端。</div>
+    </section>
+  </main>
+
+  <!--
+    Alpine.js CDN 加载失败时：模板 x-text / x-show / x-for 不解析，
+    整个 <main> 显示空分组。noscript 已提示用户启用 JS 即可恢复动态
+    列表与 SSE 推流。CDN 不可达时面板降级为只读静态视图（无 5 段进度
+    文案、无 4 态按钮联动），但页面 HTML 仍完整可读，不会白屏。
+  -->
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+  <script>
+    // Alpine.js 组件定义。若 CDN 加载失败，本函数永远不会被调用，
+    // 模板内的占位字符串（"共 ? 台"、每组 "0"）将原样显示。
+    function endpointList() {
+      return {
+        loading: true,
+        groups: {
+          pending: [], connected: [], checking: [], disconnected: [], disabled: []
+        },
+        async load() {
+          try {
+            const r = await fetch('/api/v1/endpoints', { cache: 'no-store' });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const body = await r.json();
+            // body.groups 的 5 个 key 与 spec §3 严格一致；缺 key 时
+            // 视为空数组（防御未来某 key 被改名时面板不全白）。
+            const want = ['pending', 'connected', 'checking', 'disconnected', 'disabled'];
+            for (const k of want) this.groups[k] = Array.isArray(body.groups[k]) ? body.groups[k] : [];
+            const totalEl = document.getElementById('hdr-total');
+            if (totalEl) totalEl.textContent = '共 ' + (body.total || 0) + ' 台';
+          } catch (e) {
+            // 失败时不抛：保持 5 个空分组可见，由运维对照 slog 排查。
+            const totalEl = document.getElementById('hdr-total');
+            if (totalEl) totalEl.textContent = '列表加载失败';
+          } finally {
+            this.loading = false;
+          }
+        }
+      };
+    }
+  </script>
+</body>
+</html>

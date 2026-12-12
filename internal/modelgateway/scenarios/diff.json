@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chaosforge.dev/schemas/modelgateway/diff.v1.json",
+  "title": "DiffResult",
+  "description": "Structured output for config-diff explanation. Given a prev/next endpoint config YAML, the model attributes the diff to a likely cause and warns the operator before the change is applied. Fallback template (fallback.go) produces values that satisfy this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["endpoint_id", "op", "message"],
+  "properties": {
+    "endpoint_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "endpoint_id (sha256 hex 64 chars) the diff is about. Must echo the requesting endpoint."
+    },
+    "op": {
+      "type": "string",
+      "enum": ["diff_summary", "diff_warn", "diff_blocked"],
+      "description": "diff_summary = neutral explanation; diff_warn = risky change (whitelist shrink, camera enabled, etc.); diff_blocked = must NOT apply without operator escalation (audit policy violated)."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 30,
+      "maxLength": 400,
+      "description": "Chinese-language explanation of what changed, why it likely changed, and what the operator should double-check. Reference the actual config keys that differ."
+    }
+  }
+}

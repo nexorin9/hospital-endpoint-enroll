@@ -1,0 +1,47 @@
+# 终端分类规则表 (T18)
+# ---------------------------------------------------------------------------
+# 本文件采用 JSON 语法（JSON 是 YAML 1.2 的合法子集），因此可直接被 YAML
+# 工具读取；选择 JSON 而非 YAML 原生语法的原因：本构建离线且 gopkg.in/yaml.v3
+# 只在 go.sum 留下 go.mod 哈希、模块缓存中不存在，无法引入第三方解析器。
+# 加载器 classify_rules.go 会先剥离以 '#' 开头的整行注释，再用 encoding/json
+# 解析，既保留 .yaml 扩展名与可注释性，又不依赖任何外部依赖。
+#
+# rule_version     : 规则表版本，随 config_event 落盘，可回滚到上一版
+# min_confidence   : 置信度阈值（0-1），低于此值拒绝入台账并转人工
+# gray_ratio       : 灰度比例（0-1），按 endpoint_id 稳定哈希分流
+# exclusive_pairs  : 互斥类别对，同时命中即判冲突并转人工
+# rules[].confidence : 该特征对所属类别的证据强度（0-1）
+# rules[].policy_only : 仅携带院规语义、不参与分类的特征（如摄像头）
+# ---------------------------------------------------------------------------
+{
+  "rule_version": "1.2.0",
+  "min_confidence": 0.6,
+  "gray_ratio": 1.0,
+  "exclusive_pairs": [
+    ["self_service", "print"],
+    ["self_service", "iot"],
+    ["checkup", "iot"],
+    ["checkup", "print"]
+  ],
+  "rules": [
+    {"id":"F01","feature":"self_payment","aliases":["self-payment","self_pay","自助缴费"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.92,"note":"具备自助缴费模块"},
+    {"id":"F02","feature":"medicare_card_reader","aliases":["medicare-reader","medicare_card","医保读卡器"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.86,"note":"具备医保读卡器"},
+    {"id":"F03","feature":"id_card_reader","aliases":["id-reader","idcard","身份证识别"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.78,"note":"具备身份证识别模块"},
+    {"id":"F04","feature":"dual_screen","aliases":["dual-screen","双屏"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.72,"note":"双屏交互界面"},
+    {"id":"F05","feature":"cashbox","aliases":["cash-box","钱箱"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.80,"note":"具备钱箱"},
+    {"id":"F06","feature":"card_dispenser","aliases":["card-dispenser","发卡机"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.76,"note":"具备发卡机构"},
+    {"id":"F07","feature":"touchscreen","aliases":["touch-screen","触摸屏"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.68,"note":"触屏自助界面"},
+    {"id":"F08","feature":"generic_display","aliases":["display","通用显示屏"],"endpoint_class":"self_service","strategy":"bastion","confidence":0.45,"note":"仅有通用显示屏，分类证据偏弱"},
+    {"id":"F09","feature":"otoscope","aliases":["检耳镜"],"endpoint_class":"checkup","strategy":"bastion","confidence":0.90,"note":"查体专用采集设备"},
+    {"id":"F10","feature":"spirometer","aliases":["肺功能"],"endpoint_class":"checkup","strategy":"bastion","confidence":0.90,"note":"肺功能采集设备"},
+    {"id":"F11","feature":"ecg","aliases":["心电图"],"endpoint_class":"checkup","strategy":"bastion","confidence":0.86,"note":"心电采集设备"},
+    {"id":"F12","feature":"lancet","aliases":["采血针"],"endpoint_class":"checkup","strategy":"bastion","confidence":0.74,"note":"查体采血设备"},
+    {"id":"F13","feature":"printer","aliases":["打印模块","thermal-printer"],"endpoint_class":"print","strategy":"direct","confidence":0.82,"note":"具备打印模块"},
+    {"id":"F14","feature":"label_printer","aliases":["label-printer","标签打印"],"endpoint_class":"print","strategy":"direct","confidence":0.76,"note":"具备标签打印模块"},
+    {"id":"F15","feature":"iot_probe","aliases":["iot-probe","探针"],"endpoint_class":"iot","strategy":"mdm","confidence":0.88,"note":"IoT 探针"},
+    {"id":"F16","feature":"sensor","aliases":["传感器"],"endpoint_class":"iot","strategy":"mdm","confidence":0.76,"note":"传感采集终端"},
+    {"id":"F17","feature":"relay","aliases":["继电器"],"endpoint_class":"iot","strategy":"mdm","confidence":0.70,"note":"继电器控制终端"},
+    {"id":"F18","feature":"gateway","aliases":["物联网网关"],"endpoint_class":"iot","strategy":"mdm","confidence":0.90,"note":"物联网网关"},
+    {"id":"F19","feature":"camera","aliases":["摄像头"],"endpoint_class":"","strategy":"","confidence":0,"note":"摄像头：院规要求关闭且不得留存人脸图像","policy_only":true}
+  ]
+}

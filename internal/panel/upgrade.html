@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>终端配置需要升级 — 终端配置接入管家</title>
+  <link rel="stylesheet" href="/static/panel.css">
+  <style>
+    /* Inline, narrow reset so the page renders even if panel.css
+       404s on a fresh install. The page is read-only and self-
+       contained on purpose: an operator who lands here is mid-
+       incident and shouldn't need the rest of the panel. */
+    body { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #fff8e1; color: #1f1f1f; }
+    .wrap { max-width: 640px; margin: 64px auto; padding: 24px 32px; background: #fff; border: 1px solid #f0c674; border-radius: 8px; }
+    h1 { color: #8a4b08; margin-top: 0; font-size: 22px; }
+    .meta { color: #666; font-size: 13px; margin-bottom: 16px; }
+    .meta code { background: #f5f5f5; padding: 1px 6px; border-radius: 3px; }
+    ol { line-height: 1.7; }
+    .owner { background: #fff3e0; border-left: 4px solid #f0c674; padding: 12px 16px; margin: 16px 0; font-size: 14px; }
+    .owner b { color: #8a4b08; }
+    .etime { color: #1f1f1f; font-size: 14px; margin-top: 8px; }
+    .etime span { font-weight: 600; }
+    .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #eee; color: #888; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>当前终端需要升级到 <code id="target-version">v1.4.0</code> 才可使用</h1>
+    <p class="meta">
+      本机当前 manifest 配置版本 <code id="current-version">v0.0.0</code>，低于院内接入要求 <code id="required-version">v1.4.0</code>。
+      升级未完成前，所有写操作（接入、改配、回滚）都会被面板拒绝。
+    </p>
+
+    <h2>升级步骤</h2>
+    <ol>
+      <li>拨打内线 <b>8001</b> 联系信息科 <b>张工</b>，报上本机序列号（终端外壳银色贴纸 S/N 开头 SER-），信息科会在 5 分钟内推送升级包到该终端的堡垒机账户。</li>
+      <li>收到升级包后，在终端主界面长按右下角电源键 5 秒进入维护模式；维护模式会显示一行蓝色 <code>UPDATE READY</code>，按确认键即开始安装，约 4 分钟，期间切勿断电。</li>
+      <li>终端自动重启并完成自检后，再次访问本页面会自动跳回面板首页。如 10 分钟内仍停留在此页，回拨 <b>8001</b> 让信息科远程确认升级结果。</li>
+    </ol>
+
+    <div class="owner">
+      <b>负责人：</b>信息科 张工（内线 8001）&nbsp;·&nbsp;备班 王工（内线 8002）<br>
+      <b>受理时间：</b>工作日 08:00–18:00 实时响应；夜间 / 节假日由值班信息科 30 分钟内响应。
+    </div>
+    <p class="etime">
+      <span>预计耗时：</span>从拨打 8001 到终端恢复可用，约 <b>15 分钟</b>（含升级包推送 5 分钟 + 安装 4 分钟 + 自检 1 分钟 + 缓冲 5 分钟）。
+    </p>
+
+    <p class="footer">
+      该页面由医院终端配置接入管家强制展示：旧版本终端继续操作会产生与新版本不兼容的接入记录，已知会引发后续回滚与审计告警，因此服务端会在 GET settings 时返回 1.4.0 门限，前端在 beforeLoad 阶段即重定向到此页。该路径无法通过刷新或手动改 URL 绕过。
+    </p>
+  </div>
+
+  <!-- The browser is sandboxed; we don't ship a build step. The
+       inline script reads the version pin from the daemon (set
+       by app.js before redirect) and patches the page headings
+       so the message always reflects the live gate. -->
+  <script>
+    (function () {
+      var pin = (function () {
+        try { return sessionStorage.getItem('upgrade.pin') || ''; }
+        catch (e) { return ''; }
+      })();
+      if (!pin) return;
+      var parts = pin.split('|'); // "current|required"
+      if (parts.length !== 2) return;
+      var cur = document.getElementById('current-version');
+      var req = document.getElementById('required-version');
+      var tgt = document.getElementById('target-version');
+      if (cur && parts[0]) cur.textContent = 'v' + parts[0];
+      if (req && parts[1]) req.textContent = 'v' + parts[1];
+      if (tgt && parts[1]) tgt.textContent = 'v' + parts[1];
+    })();
+  </script>
+</body>
+</html>

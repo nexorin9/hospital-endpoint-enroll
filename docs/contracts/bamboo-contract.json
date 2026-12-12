@@ -1,0 +1,139 @@
+{
+  "contract_id": "bamboo-rest-v1",
+  "system": "堡垒机（BAMBOO_*）",
+  "status": "样例契约：按 spec §6 与公开 REST 通用模型录制，供 T28 出站客户端按契约开发",
+  "source": {
+    "spec": "spec.md §6 集成面 / §3.1 endpoint_registry / §7 开源对照",
+    "implementation": "internal/gateway/bamboo.go（Device / DeviceStatus 结构体）",
+    "vendor_doc_note": "字段名取自本项目 spec 与堡垒机类产品的公开 REST 通用字段模型；示意厂商包括行云/网神/安恒/华为 SecMaster。真实路径、字段名与错误体以对接时抓包核定后更新本文件，T28–T30 客户端不得硬编码未在此登记的路径。",
+    "field_provenance": {
+      "endpoint_id": "spec.md §3.1；本项目派生的 sha256 三键指纹（非厂商字段）",
+      "serial_no": "spec.md §3.1；公开 API 通用设备标识字段",
+      "asset_no": "spec.md §3.1；院内资产编号（本项目扩展字段）",
+      "endpoint_class": "spec.md §3.1 枚举；本项目分类结果",
+      "bastion_account": "spec.md §3.1 / §6 凭据红线；明文仅来自 env，注册表只存哈希前缀",
+      "bastion_status": "spec.md §3.3 枚举；公开 API 通用状态字段",
+      "bastion_ref": "spec.md §3.1；本项目本地引用字段"
+    }
+  },
+  "transport": {
+    "base_url_env": "BAMBOO_BASE_URL",
+    "token_env": "BAMBOO_TOKEN",
+    "tls": "HTTPS",
+    "authentication": "Authorization: Bearer <BAMBOO_TOKEN>",
+    "timeout_seconds": 10,
+    "retry_policy": "仅 5xx / 429 / 网络超时最多重试 3 次（指数退避 + 抖动）；401 / 403 / 其他 4xx 不重试"
+  },
+  "conventions": {
+    "request_content_type": "application/json",
+    "response_content_type": "application/json",
+    "idempotency": "以 endpoint_id 为幂等键；重复注册同一 endpoint_id 返回 200 且 registered=false"
+  },
+  "endpoints": [
+    {
+      "name": "RegisterDevice",
+      "purpose": "写注册：把已接入终端推入堡垒机访问策略（spec §6）",
+      "method": "POST",
+      "path": "/api/v1/devices/register",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization", "Content-Type"],
+        "required_fields": ["endpoint_id", "serial_no", "asset_no", "endpoint_class", "bastion_account"],
+        "field_rules": {
+          "endpoint_id": "64 位 sha256 十六进制；sha256(serial_no + NUL + asset_no + NUL + bastion_account)",
+          "endpoint_class": "self_service | checkup | print | iot",
+          "bastion_account": "堡垒机账号明文，仅从 env 注入请求，不写数据库与日志"
+        },
+        "example": {
+          "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+          "serial_no": "SN-SAMPLE-0001",
+          "asset_no": "ZC-SAMPLE-0001",
+          "endpoint_class": "self_service",
+          "bastion_account": "ops-sample-account"
+        }
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["code", "endpoint_id", "registered"],
+          "example": {
+            "code": 0,
+            "message": "ok",
+            "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+            "registered": true,
+            "bastion_ref": "bastion://SAMPLE-DEVICE-0001"
+          }
+        },
+        "errors": [
+          {
+            "status": 401,
+            "code": "BAMBOO_401",
+            "semantics": "token 无效/过期：不重试；heartbeat_log.bastion_status=auth_denied 并推 SSE 告警",
+            "source": "spec §6/§7 + gateway/bamboo.go ErrBastionAuthDenied",
+            "example": {"code": 401, "message": "invalid bearer token"}
+          },
+          {
+            "status": 403,
+            "code": "BAMBOO_403",
+            "semantics": "token 有效但无权写注册：不重试；同上落 auth_denied（权限问题，非凭据过期）",
+            "source": "gateway/bamboo.go（401/403 同映射）"
+          },
+          {
+            "status": 409,
+            "code": "BAMBOO_409",
+            "semantics": "endpoint_id 已存在且策略冲突：触发对账流程，不静默覆盖",
+            "source": "task T29 对账路径"
+          },
+          {
+            "status": 429,
+            "code": "BAMBOO_429",
+            "semantics": "限流：指数退避重试上限 3 次，仍失败转人工",
+            "source": "task T28 退避重试约定"
+          },
+          {
+            "status": 500,
+            "code": "BAMBOO_5XX",
+            "semantics": "服务端错误：退避重试上限 3 次；仍失败保持 applied_at 为空，不假装生效",
+            "source": "spec §5 / task T28"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GetDeviceStatus",
+      "purpose": "拉状态：心跳超时检测时确认账号是否仍可达（spec §6）",
+      "method": "GET",
+      "path": "/api/v1/devices/{endpoint_id}/status",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization"],
+        "path_parameters": {"endpoint_id": "64 位 sha256 十六进制，取自 endpoint_registry.endpoint_id"},
+        "body": null
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["endpoint_id", "bastion_status"],
+          "example": {
+            "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+            "bastion_status": "reachable",
+            "last_checked_at": "2026-10-22T09:15:00.000Z",
+            "note": ""
+          },
+          "enum_bastion_status": {
+            "source": "spec.md §3.3 heartbeat_log.bastion_status",
+            "values": ["unknown", "reachable", "auth_denied", "unreachable"]
+          }
+        },
+        "errors": [
+          {"status": 401, "code": "BAMBOO_401", "semantics": "token 失效 → auth_denied + 告警，不重试"},
+          {"status": 403, "code": "BAMBOO_403", "semantics": "无查询权限 → auth_denied + 告警，不重试"},
+          {"status": 404, "code": "BAMBOO_404", "semantics": "设备不存在 → 记 stale_ref，保留本地注册行待人工确认"},
+          {"status": 500, "code": "BAMBOO_5XX", "semantics": "退避重试上限 3 次；仍失败标 unreachable"}
+        ]
+      }
+    }
+  ]
+}

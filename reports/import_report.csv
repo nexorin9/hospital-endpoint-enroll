@@ -1,0 +1,9 @@
+line_no,status,reason_code,serial_no,endpoint_id,detail
+2,success,IMPORTED,SN-DEMO-0001,7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c,新增注册行与首条 config_event（csv 第 2 行）
+3,success,IMPORTED,SN-DEMO-0002,6361064ff899a6a82019bafef8ff977204c0052b8c4ea909236a11967be10e26,新增注册行与首条 config_event（csv 第 3 行）
+4,skipped,FIELD_TOO_LONG,,,[csv] serial_no 超长（89 字节，上限 64）
+5,skipped,MISSING_SERIAL_NO,,,[csv] 缺少 serial_no（序列号）
+6,skipped,INVALID_ENDPOINT_CLASS,,,"[csv] endpoint_class=""super_device"" 不属于 self_service/checkup/print/iot"
+7,skipped,MISSING_BASTION_ACCOUNT,,,[csv] 缺少 bastion_account（堡垒机账号）
+2,success,IMPORTED,SN-DEMO-GBK-0001,c86aa9cb6a7b7e17f53bb126f957d0f243051b76ca5b24d1e17de2c3e7244a40,新增注册行与首条 config_event（csv 第 2 行）
+3,success,IMPORTED,SN-DEMO-GBK-0002,15ba20d1c3932d002a3d8eafc804b88c5376525761708e64fa75888fc90430a4,新增注册行与首条 config_event（csv 第 3 行）

@@ -1,0 +1,26 @@
+# itsm outbound capture (token masked)
+POST /oauth/token HTTP/1.1
+Host: 127.0.0.1:8099
+User-Agent: curl/8.22.0
+Accept: */*
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 87
+
+grant_type=client_credentials&client_id=PLACEHOLDER_ID&client_secret=PLACEHOLDER_SECRET
+
+# itsm outbound capture (token masked)
+POST /api/v1/incidents HTTP/1.1
+Host: 127.0.0.1:8099
+User-Agent: curl/8.22.0
+Accept: */*
+Authorization: Bearer ***MASKED***
+Content-Type: application/json
+Content-Length: 164
+
+{
+  "endpoint_id": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+  "title": "心跳超时告警",
+  "payload_digest": "sha256:sample",
+  "severity": "medium"
+}
+

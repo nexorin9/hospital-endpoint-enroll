@@ -1,0 +1,292 @@
+<!doctype html>
+<!--
+  templates/detail.html — 终端配置接入管家 · 终端详情页（T33）
+
+  左栏：当前接入信息 + 心跳时间线；右栏：配置历史（倒序）+ 相邻版本字段级 diff。
+  可操作动作（≥3）：筛选到本终端 / 标记待覆盖 / 回滚到指定版本 /
+                      导出 history.yaml / 刷新心跳。
+  可编辑回写：待审批覆盖表单，inline 校验（aria-invalid）+ Idempotency-Key
+              + expected_event_id，409 冲突给「查看差异 / 重新提交」两条路。
+  破坏性动作：自定义 <dialog> 二次确认，必须键入 endpoint_id，禁用 alert/confirm。
+-->
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>终端详情 · 终端配置接入管家</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/detail.css">
+</head>
+<body x-data="endpointDetail()" x-init="init()" @keydown.escape.window="onEscape()">
+
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 0h11l-2 4 2 4H5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-rollback" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><path d="M7 4v16M17 4v16M4 8h6M14 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="brand">
+      <a class="back-link" href="/templates/list.html" aria-label="返回终端列表"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></a>
+      <div>
+        <h1>终端详情</h1>
+        <p class="endpoint-id num" x-text="endpointId || '—'"></p>
+      </div>
+      <span class="status-chip" :class="detail.current_state || 'pending'" role="status" aria-live="polite">
+        <span class="chip-dot" aria-hidden="true"></span>
+        <span x-text="stateLabel(detail.current_state)"></span>
+      </span>
+    </div>
+    <div class="header-actions" aria-label="终端操作">
+      <button type="button" class="btn btn-secondary btn-sm" @click="filterToEndpoint()">
+        <svg class="icon" aria-hidden="true"><use href="#i-filter"></use></svg>筛选到本终端
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="exportHistory()">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出 history.yaml
+      </button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="refreshHeartbeat()" :disabled="refreshing" :aria-busy="refreshing ? 'true' : 'false'">
+        <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新心跳
+      </button>
+    </div>
+  </header>
+
+  <main class="page">
+    <noscript>
+      <div class="notice notice-warning" role="status">
+        当前浏览器未启用 JavaScript：详情数据、配置历史倒序与字段级 diff 均需动态加载，
+        本静态快照仅展示页面结构。请启用 JavaScript（Alpine.js CDN）后重试。
+      </div>
+    </noscript>
+
+    <!-- 三态：loading / error / empty（详情整体） -->
+    <section class="state-block" role="status" aria-live="polite" x-show="loading" x-cloak>
+      <p class="state-label">正在读取终端详情与配置历史…</p>
+      <div class="skeleton-line sk"></div><div class="skeleton-line sk"></div><div class="skeleton-line sk"></div>
+    </section>
+    <section class="state-block error-block" role="alert" x-show="error && !loading" x-cloak>
+      <svg class="icon icon-lg" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <h2>详情加载失败</h2>
+      <p class="error-code num" x-text="error.code"></p>
+      <p class="error-reason" x-text="error.reason"></p>
+      <button type="button" class="btn btn-primary" @click="loadAll()"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>重试</button>
+    </section>
+    <section class="state-block empty-block" x-show="!loading && !error && !detail.endpoint_id" x-cloak>
+      <svg class="icon icon-xl" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <h2>未找到该终端</h2>
+      <p>请从列表页选择一台终端后重试。</p>
+      <a class="btn btn-primary" href="/templates/list.html">返回终端列表</a>
+    </section>
+
+    <div class="detail-grid" x-show="!loading && !error && detail.endpoint_id" x-cloak>
+      <!-- 左栏：当前信息 + 心跳时间线 -->
+      <div class="col-left">
+        <section class="card" aria-labelledby="current-title">
+          <h2 class="card-title" id="current-title">当前接入信息</h2>
+          <dl class="kv">
+            <div><dt>终端编号</dt><dd class="num" x-text="detail.endpoint_id || '—'"></dd></div>
+            <div><dt>序列号 S/N</dt><dd class="num" x-text="detail.serial_no || '—'"></dd></div>
+            <div><dt>资产编号</dt><dd class="num" x-text="detail.asset_no || '—'"></dd></div>
+            <div><dt>终端类别</dt><dd x-text="detail.endpoint_class || '—'"></dd></div>
+            <div><dt>当前状态</dt><dd x-text="stateLabel(detail.current_state)"></dd></div>
+            <div><dt>最近心跳</dt><dd class="num" x-text="detail.last_seen_at || '尚未上线'"></dd></div>
+            <div><dt>配置版本</dt><dd class="num" x-text="detail.config_version || '—'"></dd></div>
+            <div><dt>堡垒机引用</dt><dd class="num" x-text="detail.bastion_ref || '—'"></dd></div>
+            <div><dt>MDM 引用</dt><dd class="num" x-text="detail.mdm_ref || '—'"></dd></div>
+            <div><dt>确认时间</dt><dd class="num" x-text="detail.ack_at || '尚未确认'"></dd></div>
+          </dl>
+          <div class="manifest-summary">
+            <span>外设 <b class="num" x-text="detail.manifest_summary && detail.manifest_summary.peripheral_count || 0"></b></span>
+            <span>IP 白名单 <b class="num" x-text="detail.manifest_summary && detail.manifest_summary.ip_count || 0"></b></span>
+            <span>堡垒机 <b x-text="detail.manifest_summary && detail.manifest_summary.has_bastion ? '已配置' : '未配置'"></b></span>
+            <span>MDM <b x-text="detail.manifest_summary && detail.manifest_summary.has_mdm ? '已配置' : '未配置'"></b></span>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="timeline-title">
+          <h2 class="card-title" id="timeline-title"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>心跳时间线</h2>
+          <ol class="timeline">
+            <template x-for="(ev, i) in timeline" :key="i">
+              <li class="timeline-item">
+                <span class="timeline-dot" :class="ev.tone" aria-hidden="true"></span>
+                <div class="timeline-body">
+                  <div class="timeline-head"><span x-text="ev.label"></span><time class="num" x-text="ev.at || '—'"></time></div>
+                  <p x-text="ev.detail"></p>
+                </div>
+              </li>
+            </template>
+          </ol>
+          <div class="group-empty" x-show="!timeline.length">暂无心跳事件。</div>
+        </section>
+      </div>
+
+      <!-- 右栏：配置历史（倒序） + diff + 回写 -->
+      <div class="col-right">
+        <section class="card" aria-labelledby="history-title">
+          <div class="card-title-row">
+            <h2 class="card-title" id="history-title">配置历史 <span class="muted">（倒序，最新在前）</span></h2>
+            <span class="count num" x-text="history.length">0</span>
+          </div>
+          <p class="hint">点选任意两条记录做相邻版本字段级 diff；若两条不相邻，将提示先选相邻记录。</p>
+          <ol class="history-list">
+            <template x-for="(ev, i) in history" :key="ev.event_id">
+              <li class="history-item" :class="{ 'is-selected': selectedIds.indexOf(ev.event_id) !== -1 }">
+                <button type="button" class="history-pick" :aria-pressed="selectedIds.indexOf(ev.event_id) !== -1 ? 'true' : 'false'"
+                        @click="toggleSelect(ev.event_id)">
+                  <span class="pick-index num" x-text="'#' + ev.event_id"></span>
+                  <span class="pick-main">
+                    <span class="pick-line"><b x-text="ev.requires_v || '—'"></b><span class="muted" x-text="ev.state_after || ''"></span></span>
+                    <span class="pick-meta num" x-text="(ev.applied_at && ev.applied_at !== 'null' ? ev.applied_at : ev.ack_at || '未应用')"></span>
+                    <span class="pick-operator" x-text="ev.operator || '—'"></span>
+                  </span>
+                  <span class="pick-diffstat num" x-text="diffStat(ev)"></span>
+                  <span class="pick-role" x-text="selectedIds.indexOf(ev.event_id) !== -1 ? '已选' : '选择'"></span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm rollback-entry" @click="openRollback(ev)">
+                  <svg class="icon" aria-hidden="true"><use href="#i-rollback"></use></svg>回滚到此版本
+                </button>
+              </li>
+            </template>
+          </ol>
+          <div class="group-empty" x-show="!history.length">该终端尚无配置变更事件，首次接入版本即为当前版本。</div>
+
+          <!-- 相邻版本 diff：字段级高亮 -->
+          <section class="diff-panel" x-show="selectedIds.length === 2 && diffRows.length" x-cloak aria-labelledby="diff-title">
+            <div class="card-title-row">
+              <h3 class="card-title" id="diff-title"><svg class="icon" aria-hidden="true"><use href="#i-diff"></use></svg>相邻版本字段级差异</h3>
+              <button type="button" class="btn btn-ghost btn-sm" @click="showAllDiff = !showAllDiff" x-text="showAllDiff ? '仅看变更' : '显示全部字段'"></button>
+            </div>
+            <p class="diff-notice notice notice-warning" x-show="diffNotice" x-text="diffNotice" role="status"></p>
+            <p class="hint">字段取自相邻事件的 <code>prev_yaml</code> / <code>next_yaml</code>，逐字段比对；变更/新增/删除分别高亮。</p>
+            <div class="diff-table" role="table" aria-label="配置字段差异">
+              <div class="diff-row diff-head" role="row">
+                <span role="columnheader">字段</span><span role="columnheader">旧版本</span><span role="columnheader">新版本</span><span role="columnheader">变化</span>
+              </div>
+              <template x-for="(d, i) in diffRows" :key="d.field">
+                <div class="diff-row" role="row" x-show="showAllDiff || d.type !== 'same'"
+                     :class="d.type">
+                  <span class="diff-field num" role="cell" x-text="d.field"></span>
+                  <span class="diff-old num" role="cell" :title="d.before" x-text="truncate(d.before)"></span>
+                  <span class="diff-new num" role="cell" :title="d.after" x-text="truncate(d.after)"></span>
+                  <span class="diff-type" role="cell" x-text="diffTypeLabel(d.type)"></span>
+                </div>
+              </template>
+            </div>
+          </section>
+        </section>
+
+        <!-- 可编辑回写：待审批覆盖 -->
+        <section class="card" aria-labelledby="writeback-title" x-ref="writebackCard">
+          <h2 class="card-title" id="writeback-title"><svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg>待审批覆盖回写</h2>
+          <p class="hint">改写后提交将新增一条 <code>endpoint_config_event</code> 并写入 <code>ack_at</code>；提交携带 Idempotency-Key 与 expected_event_id。</p>
+          <form @submit.prevent="writeBack()" novalidate>
+            <label class="form-field">
+              <span>目标配置 YAML <em>必填</em></span>
+              <textarea name="next_yaml" rows="6" x-model="form.next_yaml"
+                        :aria-invalid="errors.next_yaml ? 'true' : 'false'"
+                        aria-describedby="err-next_yaml" spellcheck="false"
+                        placeholder="key: value&#10;每项一行"></textarea>
+              <span class="field-error" id="err-next_yaml" x-show="errors.next_yaml" x-text="errors.next_yaml"></span>
+            </label>
+            <div class="form-row">
+              <label class="form-field">
+                <span>requires_v <em>必填</em></span>
+                <input type="text" name="requires_v" x-model="form.requires_v"
+                       :aria-invalid="errors.requires_v ? 'true' : 'false'"
+                       aria-describedby="err-requires_v" placeholder="例：1.4.0">
+                <span class="field-error" id="err-requires_v" x-show="errors.requires_v" x-text="errors.requires_v"></span>
+              </label>
+              <label class="form-field">
+                <span>操作人 <em>必填</em></span>
+                <input type="text" name="operator" x-model="form.operator"
+                       :aria-invalid="errors.operator ? 'true' : 'false'"
+                       aria-describedby="err-operator" placeholder="例：info-tech-panel">
+                <span class="field-error" id="err-operator" x-show="errors.operator" x-text="errors.operator"></span>
+              </label>
+            </div>
+            <label class="form-field">
+              <span>变更原因 <small>选填</small></span>
+              <input type="text" name="reason" x-model="form.reason" placeholder="例：补登医保读卡器白名单">
+            </label>
+            <input type="hidden" name="expected_event_id" :value="expectedEventId" x-ref="expectedEvent">
+            <p class="expected-hint num">expected_event_id = <span x-text="expectedEventId"></span></p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" :disabled="submitting" :aria-busy="submitting ? 'true' : 'false'">
+                <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                <span x-text="submitting ? '正在提交…' : '提交待覆盖'"></span>
+              </button>
+              <button type="button" class="btn btn-secondary" @click="markOverwrite()">
+                <svg class="icon" aria-hidden="true"><use href="#i-flag"></use></svg>标记待覆盖
+              </button>
+            </div>
+          </form>
+
+          <!-- 409 冲突：两条路，可查看差异或重新提交 -->
+          <section class="conflict-panel" x-show="conflict" x-cloak role="alert">
+            <svg class="icon" aria-hidden="true"><use href="#i-warning"></use></svg>
+            <div>
+              <h3>提交冲突（HTTP 409）</h3>
+              <p x-text="conflict.reason"></p>
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary btn-sm" @click="viewConflictDiff()">查看差异</button>
+                <button type="button" class="btn btn-primary btn-sm" @click="resubmit()">重新提交</button>
+              </div>
+            </div>
+          </section>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- 回滚二次确认：自定义 dialog，必须输入 endpoint_id 才可提交；不使用浏览器原生弹窗 API -->
+  <dialog class="confirm-dialog" id="rollback-dialog" x-ref="rollbackDialog" aria-labelledby="rollback-title">
+    <form @submit.prevent="confirmRollback()">
+      <div class="dialog-head">
+        <h2 id="rollback-title"><svg class="icon" aria-hidden="true"><use href="#i-rollback"></use></svg>确认回滚</h2>
+        <button type="button" class="btn btn-ghost btn-sm" @click="closeRollback()" aria-label="关闭对话框"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+      <p>此操作会把目标版本的配置写为新事件并进入审批链，可能影响在用终端。请仔细核对后继续。</p>
+      <dl class="kv dialog-kv">
+        <div><dt>终端编号</dt><dd class="num" x-text="endpointId"></dd></div>
+        <div><dt>目标版本</dt><dd class="num" x-text="rollbackTarget.requires_v || '—'"></dd></div>
+        <div><dt>事件编号</dt><dd class="num" x-text="'#' + (rollbackTarget.event_id || '—')"></dd></div>
+      </dl>
+      <label class="form-field">
+        <span>请键入终端编号 <code x-text="endpointId"></code> 以确认 <em>必填</em></span>
+        <input type="text" name="rollback_typed" x-model="rollbackTyped" autocomplete="off"
+               :aria-invalid="rollbackTyped && rollbackTyped !== endpointId ? 'true' : 'false'"
+               placeholder="粘贴或输入完整 endpoint_id">
+        <span class="field-error" x-show="rollbackTyped && rollbackTyped !== endpointId">输入与终端编号不一致，无法提交。</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-secondary" @click="closeRollback()">取消</button>
+        <button type="submit" class="btn btn-primary" :disabled="rollbackTyped !== endpointId || rollingBack"
+                :aria-disabled="rollbackTyped !== endpointId ? 'true' : 'false'"
+                :aria-busy="rollingBack ? 'true' : 'false'"
+                x-text="rollingBack ? '正在回滚…' : '确认回滚'"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 同一时刻最多一个 toast，4 秒自动消失，可键盘关闭 -->
+  <div class="toast-stack" aria-live="polite" role="status" x-show="toast.visible" x-cloak>
+    <div class="toast" :class="toast.kind">
+      <svg class="icon" aria-hidden="true"><use :href="toast.kind === 'error' ? '#i-warning' : '#i-check'"></use></svg>
+      <span x-text="toast.message"></span>
+      <button type="button" class="toast-close" @click="toast.visible = false" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+    </div>
+  </div>
+
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+  <script src="/static/detail.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+# Secrets & runtime config
+.env
+.env.local
+*.env
+config.local.yaml
+bamboo.local.yaml
+mdm.local.yaml
+itsm.local.yaml
+llm.local.yaml
+
+# Runtime data
+data/
+logs/
+
+# Build artifacts
+bin/
+dist/
+build/
+coverage.txt
+*.exe
+*.test
+*.out
+coverage/
+.next/
+.nuxt/
+target/
+
+# Go cache
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+gocache/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Round metadata (NEVER publish with project)
+score.json
+docs/screenshots/*.tmp
+
+# Task-scoped scratch: ad-hoc verification programs written under a dot-dir
+# (Go ignores them, so they never enter ./... builds). Removed by the 发布前清理 task.
+.verify-tmp/
+.*.tmp/
+
+# Dependency dirs (defensive)
+node_modules/
+vendor/
+venv/
+.venv/

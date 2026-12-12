@@ -1,0 +1,182 @@
+{
+  "contract_id": "itsm-oauth2-v1",
+  "system": "ITSM 工单系统（ITSM_*）",
+  "status": "样例契约：按 spec §6 与 OAuth2 client-credentials 公开规范录制，供 T30 出站客户端按契约开发",
+  "source": {
+    "spec": "spec.md §5 输出闭环 / §6 集成面",
+    "implementation": "internal/gateway/itsm.go、internal/heartbeat/watcher.go buildItsmPayload",
+    "vendor_doc_note": "请求字段取自本项目 spec 与 ITSM 产品的公开 REST/OAuth2 通用模型；真实厂商（如 ServiceNow/Jira Service Management/国内 ITSM）的 token 端点与工单字段以对接时抓包核定后更新本文件。示例中的 client_id/secret/token 均为占位符，禁止写真实凭据。",
+    "field_provenance": {
+      "grant_type": "OAuth2 client-credentials 公开规范（RFC 6749）",
+      "endpoint_id": "spec.md §3.1；与注册表一致的 sha256 三键指纹",
+      "severity": "spec §4 触发 D / task T12；离线 2h 超时派生高优先级工单",
+      "summary": "本项目人向可读工单摘要",
+      "bastion_account": "spec.md §3.1；仅哈希前缀入库，请求体中可用脱敏值",
+      "mdm_ref": "spec.md §3.1；本地引用",
+      "last_seen_at": "spec.md §3.1 endpoint_registry.last_seen_at",
+      "promoted_at": "spec §4 触发 D；状态切 disconnected 的时间",
+      "idempotency_key": "task T30；sha256(endpoint_id|last_seen_at)，防重放产生重复工单",
+      "requires_v": "spec.md §3.2 config_event.requires_v",
+      "source": "task T30；固定 heartbeat-watcher"
+    }
+  },
+  "transport": {
+    "base_url_env": "ITSM_BASE_URL",
+    "client_id_env": "ITSM_CLIENT_ID",
+    "client_secret_env": "ITSM_CLIENT_SECRET",
+    "tls": "HTTPS",
+    "timeout_seconds": 10,
+    "token_cache": "TTL = expires_in；提前 60 秒（80% TTL）刷新（task T30）"
+  },
+  "conventions": {
+    "request_content_type": "application/json（token 端点除外）",
+    "response_content_type": "application/json",
+    "failure_semantics": "建单失败（含 token 失败 / 5xx）写 pending_itsm_audit，不丢事件；重试有上限，超限转人工"
+  },
+  "endpoints": [
+    {
+      "name": "GetToken",
+      "purpose": "OAuth2 client-credentials 取访问令牌（spec §6）",
+      "method": "POST",
+      "path": "/oauth/token",
+      "request": {
+        "content_type": "application/x-www-form-urlencoded",
+        "required_fields": ["grant_type", "client_id", "client_secret"],
+        "field_rules": {
+          "grant_type": "固定 client_credentials",
+          "client_id": "从 ITSM_CLIENT_ID 读取，不硬编码",
+          "client_secret": "从 ITSM_CLIENT_SECRET 读取，不硬编码、不入库、不写日志"
+        },
+        "example": {
+          "grant_type": "client_credentials",
+          "client_id": "<ITSM_CLIENT_ID>",
+          "client_secret": "<ITSM_CLIENT_SECRET>"
+        }
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["access_token", "token_type", "expires_in"],
+          "example": {
+            "access_token": "<ACCESS_TOKEN>",
+            "token_type": "Bearer",
+            "expires_in": 3600
+          }
+        },
+        "errors": [
+          {
+            "status": 401,
+            "code": "ITSM_AUTH_DENIED",
+            "semantics": "凭据被拒：不重试 token 获取；首建单 payload 落 pending_itsm_audit",
+            "source": "gateway/itsm.go ErrITSMAuthDenied"
+          },
+          {
+            "status": 500,
+            "code": "ITSM_TOKEN_5XX",
+            "semantics": "token 端点故障：最多重试 3 次后退避，payload 落 pending_itsm_audit",
+            "source": "task T30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreateIncident",
+      "purpose": "派生工单：终端离线 2h / 配置变更审计（spec §5）",
+      "method": "POST",
+      "path": "/api/v1/incidents",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization: Bearer <ACCESS_TOKEN>", "Content-Type"],
+        "required_fields": [
+          "endpoint_id", "severity", "summary", "bastion_account", "mdm_ref",
+          "last_seen_at", "promoted_at", "idempotency_key", "requires_v", "source"
+        ],
+        "field_rules": {
+          "severity": "当前实现固定 high（2h 心跳 SLA 违约）",
+          "last_seen_at": "RFC3339Nano；来自 registry.last_seen_at",
+          "promoted_at": "RFC3339Nano；状态切 disconnected 时间",
+          "idempotency_key": "sha256(endpoint_id|last_seen_at) 的 hex；重放同键不产生第二张工单"
+        },
+        "example": {
+          "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+          "severity": "high",
+          "summary": "endpoint offline (2h heartbeat SLA breached)",
+          "bastion_account": "0474af75",
+          "mdm_ref": "pending://mdm",
+          "last_seen_at": "2026-10-22T07:00:00.000000000Z",
+          "promoted_at": "2026-10-22T09:00:00.000000000Z",
+          "idempotency_key": "sha256:SAMPLE-DEMO-KEY",
+          "requires_v": "1.0.0",
+          "source": "heartbeat-watcher"
+        }
+      },
+      "response": {
+        "success": {
+          "status": 201,
+          "content_type": "application/json",
+          "required_fields": ["incident_id", "status"],
+          "example": {
+            "incident_id": "INC-SAMPLE-0001",
+            "status": "open",
+            "link": "https://itsm.example.invalid/incidents/INC-SAMPLE-0001"
+          }
+        },
+        "errors": [
+          {
+            "status": 401,
+            "code": "ITSM_AUTH_DENIED",
+            "semantics": "token 过期：刷新一次并重试；第二次 401 落 pending_itsm_audit",
+            "source": "gateway/itsm.go createIncidentCore"
+          },
+          {
+            "status": 403,
+            "code": "ITSM_FORBIDDEN",
+            "semantics": "client_id 无权建单：刷新无效，立即落 pending_itsm_audit",
+            "source": "gateway/itsm.go"
+          },
+          {
+            "status": 409,
+            "code": "ITSM_DUPLICATE",
+            "semantics": "idempotency_key 命中：视为成功，返回既有 incident_id",
+            "source": "task T30 幂等重放"
+          },
+          {
+            "status": 500,
+            "code": "ITSM_5XX",
+            "semantics": "服务端故障：payload 落 pending_itsm_audit，不丢事件；连续 3 次失败转人工",
+            "source": "spec §5 / task T12/T30"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GetIncident",
+      "purpose": "工单状态回查（task T30，计划中；当前网关尚未实现该端点）",
+      "method": "GET",
+      "path": "/api/v1/incidents/{incident_id}",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization"],
+        "path_parameters": {"incident_id": "CreateIncident 返回的 incident_id"},
+        "body": null
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["incident_id", "status"],
+          "example": {"incident_id": "INC-SAMPLE-0001", "status": "in_progress"},
+          "enum_status": {
+            "source": "task T30；回查结果写回本地 incident_map",
+            "values": ["open", "in_progress", "resolved", "closed"]
+          }
+        },
+        "errors": [
+          {"status": 404, "code": "ITSM_NOT_FOUND", "semantics": "工单不存在：记 stale_ref，不重放建单"},
+          {"status": 401, "code": "ITSM_AUTH_DENIED", "semantics": "刷新 token 后重试一次"}
+        ]
+      }
+    }
+  ]
+}

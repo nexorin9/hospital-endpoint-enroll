@@ -1,0 +1,45 @@
+{
+  "_comment": "脱敏样例设备清单。stage 1 ReadInventory 在离线/演示模式下从这里读终端指纹；真实来源是堡垒机侧主机 agent 的 inventory 接口（任务 11 接入）。所有序列号、资产编号与型号均为占位样例，不对应任何真实设备。",
+  "devices": [
+    {
+      "serial_no": "SN-SAMPLE-01",
+      "asset_no": "ZC-SAMPLE-01",
+      "os": "SAMPLE-Linux-6.1",
+      "cpu": "SAMPLE-ARM64-8core",
+      "peripherals": [
+        "printer:SAMPLE-thermal-80mm",
+        "card-reader:SAMPLE-IC-1",
+        "scanner:SAMPLE-barcode-2d"
+      ]
+    },
+    {
+      "serial_no": "SN-SAMPLE-02",
+      "asset_no": "ZC-SAMPLE-02",
+      "os": "SAMPLE-Linux-6.1",
+      "cpu": "SAMPLE-x86-4core",
+      "peripherals": [
+        "display:SAMPLE-tilt-24",
+        "card-reader:SAMPLE-IC-1"
+      ]
+    },
+    {
+      "serial_no": "SN-SAMPLE-03",
+      "asset_no": "ZC-SAMPLE-03",
+      "os": "SAMPLE-Embedded-9",
+      "cpu": "SAMPLE-MIPS-1core",
+      "peripherals": [
+        "printer:SAMPLE-label-58mm"
+      ]
+    },
+    {
+      "serial_no": "SN-SAMPLE-04",
+      "asset_no": "ZC-SAMPLE-04",
+      "os": "SAMPLE-Embedded-9",
+      "cpu": "SAMPLE-RISCV-1core",
+      "peripherals": [
+        "sensor:SAMPLE-door-contact",
+        "relay:SAMPLE-2ch"
+      ]
+    }
+  ]
+}

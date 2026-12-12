@@ -1,0 +1,25 @@
+case_id,name,category,baseline_verdict,product_verdict,difference,high_risk,baseline_reason,product_reason
+V01,requires_v=0.9.0 低于门限,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v=0.9.0 低于门限
+V02,requires_v=1.3.0 低于门限,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v=1.3.0 低于门限
+V03,requires_v=2.0.0 无对应 schema,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v=2.0.0 无对应 schema
+V04,requires_v=1.0 非三段式,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v=1.0 非三段式
+V05,requires_v=abc 非数字,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v=abc 非数字
+V06,requires_v 为空,version,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,版本守卫拒绝：requires_v 为空
+T01,pending→disconnected 非法跃迁,transition,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,状态机拒绝：pending→disconnected
+T02,disconnected→connected 非法跃迁,transition,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,状态机拒绝：disconnected→connected
+T03,disabled→connected 非法复活,transition,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,状态机拒绝：disabled→connected
+T04,pending→checking 非法跃迁,transition,pass,reject,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,状态机拒绝：pending→checking
+T05,connected→connected 自环无操作,transition,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+T06,connected→checking 合法超时,transition,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+P01,外设白名单含摄像头,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：外设白名单含摄像头
+P02,外发白名单含非法 CIDR,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：外发白名单含非法 CIDR
+P03,外设类别全部未识别,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：外设类别全部未识别
+P04,未登记任何外设,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：未登记任何外设
+P05,打印/物联网证据平票,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：打印/物联网证据平票
+P06,显式开启摄像头且入白名单,policy,pass,manual,yes,yes,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,院规守卫未通过：显式开启摄像头且入白名单
+N01,自助终端 扫码+读卡,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+N02,查体终端 耳镜,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+N03,打印终端 打印机,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+N04,物联网终端 网关,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+N05,自助终端 触屏,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入
+N06,查体终端 肺活量计,normal,pass,pass,no,no,朴素路径直接 INSERT 注册表，无版本/状态/院规守卫,三项守卫全部通过，正常接入

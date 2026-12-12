@@ -1,0 +1,157 @@
+# 对照用例基线（T26）— JSON 兼容 YAML（YAML 1.2 合法子集）
+# 每个 case 描述一个可回放的「输入 → 期望输出」对照点，覆盖 policy 裁决、
+# 状态机迁移、不变量检查、CSV 导入与三个集成客户端的重试/对账语义。
+# 加载方式：剥离 '#' 整行注释后 encoding/json 解析，离线零依赖。
+{
+  "version": "1.0.0",
+  "description": "terminal enrollment control-plane baseline replay cases (sanitised)",
+  "cases": [
+    {
+      "id": "POLICY-CAMERA-DENY",
+      "module": "policy",
+      "description": "科室未同意开摄像头且终端开启了摄像头：P01 deny 胜出（压制 P02 require_ack）",
+      "input": {
+        "manifest": {
+          "department": {"name": "门诊三楼", "camera_approved": false},
+          "config": {"camera_enabled": true, "camera_face_upload": false},
+          "endpoint_class": "self_service"
+        }
+      },
+      "expected": {"action": "deny", "rule_id": "P01"}
+    },
+    {
+      "id": "POLICY-CAMERA-OFF-ALLOW",
+      "module": "policy",
+      "description": "摄像头关闭、外发地址均在院内白名单：常规终端放行",
+      "input": {
+        "manifest": {
+          "department": {"name": "住院部", "camera_approved": true},
+          "config": {
+            "camera_enabled": false,
+            "egress_allowlist": ["10.20.1.5", "192.168.100.9"]
+          },
+          "endpoint_class": "checkup"
+        }
+      },
+      "expected": {"action": "allow", "rule_id": ""}
+    },
+    {
+      "id": "POLICY-MEDICARE-ACK",
+      "module": "policy",
+      "description": "医保前置机访问医保专网 10.99.0.0/16：P06 require_ack",
+      "input": {
+        "manifest": {
+          "terminal_role": "medicare_prepos",
+          "config": {"egress_target": "10.99.0.42", "camera_enabled": false}
+        }
+      },
+      "expected": {"action": "require_ack", "rule_id": "P06"}
+    },
+    {
+      "id": "POLICY-MEDICARE-DENY",
+      "module": "policy",
+      "description": "非医保前置机填写医保读卡器地址：P04 deny",
+      "input": {
+        "manifest": {
+          "terminal_role": "self_service",
+          "config": {"medicare_reader_addr": "10.99.1.7"}
+        }
+      },
+      "expected": {"action": "deny", "rule_id": "P04"}
+    },
+    {
+      "id": "POLICY-EGRESS-OUT-OF-WHITELIST",
+      "module": "policy",
+      "description": "外发白名单含公网地址：P07 deny",
+      "input": {
+        "manifest": {
+          "config": {"egress_allowlist": ["8.8.8.8"]},
+          "endpoint_class": "iot"
+        }
+      },
+      "expected": {"action": "deny", "rule_id": "P07"}
+    },
+    {
+      "id": "STATE-ENROLL-OK",
+      "module": "state",
+      "description": "首次入网 pending→connected 合法（enroll_complete）",
+      "input": {"from": "pending", "to": "connected", "trigger": "enroll_complete"},
+      "expected": {"allowed": true}
+    },
+    {
+      "id": "STATE-ILLEGAL-JUMP",
+      "module": "state",
+      "description": "connected→disconnected 必须经由 checking，直接跳转非法",
+      "input": {"from": "connected", "to": "disconnected", "trigger": "heartbeat_timeout_2h"},
+      "expected": {"allowed": false}
+    },
+    {
+      "id": "INVARIANT-CHAIN-BREAK",
+      "module": "invariants",
+      "description": "第二条事件的 prev_yaml 与上一条 next_yaml 不一致：检出 event_chain_link",
+      "input": {
+        "events": [
+          {"event_id": 1, "prev_yaml": null, "next_yaml": "v1", "state_after": "pending", "requires_v": "1.3.0"},
+          {"event_id": 2, "prev_yaml": "CORRUPT", "next_yaml": "v2", "state_after": "connected", "requires_v": "1.4.0"}
+        ],
+        "registry_current_state": "connected"
+      },
+      "expected": {"rules": ["event_chain_immutable"]}
+    },
+    {
+      "id": "INVARIANT-VERSION-DOWNGRADE",
+      "module": "invariants",
+      "description": "schema 版本从 1.4.0 回退到 1.3.0：检出 version_monotonic",
+      "input": {
+        "events": [
+          {"event_id": 1, "prev_yaml": null, "next_yaml": "v1", "state_after": "pending", "requires_v": "1.4.0"},
+          {"event_id": 2, "prev_yaml": "v1", "next_yaml": "v2", "state_after": "connected", "requires_v": "1.3.0"}
+        ],
+        "registry_current_state": "connected"
+      },
+      "expected": {"rules": ["version_monotonic"]}
+    },
+    {
+      "id": "IMPORT-CSV-ALIASES",
+      "module": "importer",
+      "description": "6 行资产台账（正常/空值/超长/别名列）：2 导入 4 跳过",
+      "input": {"fixture": "examples/asset_ledger_sample.csv"},
+      "expected": {"total": 6, "inserted": 2, "skipped": 4}
+    },
+    {
+      "id": "BASTION-401-NO-RETRY",
+      "module": "bastion",
+      "description": "堡垒机 401 不重试，直接 ErrAuthDenied",
+      "input": {"status": 401},
+      "expected": {"error_code": "ErrAuthDenied", "attempts": 1}
+    },
+    {
+      "id": "BASTION-429-RETRY",
+      "module": "bastion",
+      "description": "堡垒机持续 429：重试至 3 次后 ErrTooMany",
+      "input": {"status": 429},
+      "expected": {"error_code": "ErrTooMany", "attempts": 3}
+    },
+    {
+      "id": "MDM-PAGINATION-3-PAGES",
+      "module": "mdm",
+      "description": "MDM 跨 3 页拉取：全部设备都被收集",
+      "input": {"pages": 3, "devices_per_page": 2},
+      "expected": {"requests": 3, "devices": 6}
+    },
+    {
+      "id": "MDM-OUTAGE-NOT-LOCAL-MISSING",
+      "module": "mdm",
+      "description": "MDM 短暂不可达（5xx）：返回错误而非 local_missing 差异",
+      "input": {"status": 503, "local": {"ep-1": true}},
+      "expected": {"error": true, "differences": 0}
+    },
+    {
+      "id": "ITSM-5XX-ESCALATE",
+      "module": "itsm",
+      "description": "ITSM 持续 5xx：3 次尝试后转人工并落 pending_itsm_audit",
+      "input": {"status": 502, "payload_digest": "sha256:payload"},
+      "expected": {"attempts": 3, "escalated_to_manual": true, "parked_rows": 1}
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# bastion outbound capture (token masked)
+POST /api/v1/devices/register HTTP/1.1
+Host: 127.0.0.1:8099
+User-Agent: curl/8.22.0
+Accept: */*
+Authorization: Bearer ***MASKED***
+Content-Type: application/json
+Content-Length: 227
+
+{
+  "endpoint_id": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+  "serial_no": "SN-SAMPLE-01",
+  "asset_no": "ZC-SAMPLE-01",
+  "endpoint_class": "self_service",
+  "bastion_account": "ops-sample",
+  "bastion_status": "reachable"
+}
+

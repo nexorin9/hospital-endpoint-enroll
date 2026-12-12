@@ -1,0 +1,17 @@
+# mdm outbound capture (token masked)
+PATCH /api/v1/devices/aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899/policy HTTP/1.1
+Host: 127.0.0.1:8099
+User-Agent: curl/8.22.0
+Accept: */*
+Authorization: Bearer ***MASKED***
+Content-Type: application/json
+Content-Length: 95
+
+{
+  "camera_enabled": false,
+  "external_ip_allowlist": [
+    "10.0.0.0/8"
+  ],
+  "medical_preauth_required": true
+}
+

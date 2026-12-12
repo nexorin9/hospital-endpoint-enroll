@@ -1,0 +1,222 @@
+<!doctype html>
+<!--
+  templates/list.html — 终端配置接入管家 · 终端列表页（T32）
+
+  这是 UI 基线改造后的列表页：与旧版 index.html 并存（后者保持向后兼容、
+  不改一行）。本页遵守 UIS/UI_BASELINE.md 硬约束：
+    - 所有色值/字号/间距/圆角/阴影/动效只来自 static/tokens.css 的 CSS 变量；
+    - 字号用 rem，正文 14px 基数；表格数值列 tabular-nums；
+    - 图标为 inline SVG sprite，禁止 emoji 当图标；
+    - 一屏一个主角：右上「接入终端」为唯一主按钮，筛选工具条次之；
+    - 七态齐备：默认/hover/active/focus-visible/disabled + loading/empty/error。
+
+  数据契约（GET /api/v1/endpoints）与 EndpointListResponse 一致：
+    { groups: { pending|connected|checking|disconnected|disabled: EndpointSummary[] }, total }
+  五分组顺序与 internal/api/handlers_endpoint.go 的 allStates 一致。
+-->
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="endpoint-schema-version" content="1.4.0">
+  <title>终端列表 · 终端配置接入管家</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/list.css">
+</head>
+<body x-data="endpointListPanel()" x-init="init()">
+
+  <!-- inline SVG 图标精灵：全站图标来源，禁止 emoji 当图标 -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-empty" viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l2-4h12l2 4M9 11h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-socket" viewBox="0 0 24 24"><path d="M4 12h4m8 0h4M8 8v8m8-8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="brand">
+      <svg class="icon" aria-hidden="true"><use href="#i-socket"></use></svg>
+      <h1>终端配置接入管家</h1>
+      <span class="subtitle">信息科 · 终端台账</span>
+    </div>
+    <div class="header-actions">
+      <span class="total" id="hdr-total" role="status" aria-live="polite" x-text="'共 ' + total + ' 台'">共 0 台</span>
+      <a class="btn btn-primary" href="/enroll.html">
+        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>接入终端
+      </a>
+    </div>
+  </header>
+
+  <main class="page">
+    <noscript>
+      <div class="notice notice-warning" role="status">
+        当前浏览器未启用 JavaScript：本页按服务端渲染的静态快照展示，筛选、搜索与实时心跳推送不可用。
+        启用 JavaScript 后将加载 Alpine.js（CDN，离线环境请改用内置静态快照）。
+      </div>
+    </noscript>
+
+    <!-- SSE 断线重连横幅：断流时出现，恢复后自动消失 -->
+    <div class="reconnect-banner" role="status" aria-live="assertive" x-show="sseDisconnected" x-cloak>
+      <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+      <span>实时连接已断开，正在重连…</span>
+      <button type="button" class="btn btn-ghost btn-sm" @click="reconnectNow()">立即重连</button>
+    </div>
+
+    <!-- 筛选工具条：吸顶；四个维度筛选 + 编号搜索 + 排序，均写入 URL query 可分享 -->
+    <section class="toolbar" aria-label="终端筛选工具条">
+      <div class="toolbar-title">
+        <svg class="icon" aria-hidden="true"><use href="#i-filter"></use></svg>
+        <span>筛选</span>
+      </div>
+      <label class="field">
+        <span>科室</span>
+        <select name="dept" x-model="filters.dept" @change="applyFilters()">
+          <option value="">全部科室</option>
+          <template x-for="d in departments" :key="d"><option :value="d" x-text="d"></option></template>
+        </select>
+      </label>
+      <label class="field">
+        <span>类别</span>
+        <select name="endpointClass" x-model="filters.endpointClass" @change="applyFilters()">
+          <option value="">全部类别</option>
+          <template x-for="c in categories" :key="c"><option :value="c" x-text="c"></option></template>
+        </select>
+      </label>
+      <label class="field">
+        <span>状态</span>
+        <select name="state" x-model="filters.state" @change="applyFilters()">
+          <option value="">全部状态</option>
+          <option value="pending" data-state="pending">待确认</option>
+          <option value="connected" data-state="connected">已接入</option>
+          <option value="checking" data-state="checking">校验中</option>
+          <option value="disconnected" data-state="disconnected">已失联</option>
+          <option value="disabled" data-state="disabled">已撤除</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>告警</span>
+        <select name="alert" x-model="filters.alert" @change="applyFilters()">
+          <option value="">全部</option>
+          <option value="yes">有告警</option>
+          <option value="no">无告警</option>
+        </select>
+      </label>
+      <label class="field field-search">
+        <span>编号 / 序列号</span>
+        <span class="search-wrap">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input type="search" name="q" x-model="filters.q" @input.debounce.300ms="applyFilters()" placeholder="输入 endpoint_id 或 S/N" autocomplete="off">
+        </span>
+      </label>
+      <label class="field">
+        <span>排序</span>
+        <select name="sort" x-model="filters.sort" @change="applyFilters()">
+          <option value="heartbeat-desc">最近心跳（新→旧）</option>
+          <option value="heartbeat-asc">最近心跳（旧→新）</option>
+          <option value="id-asc">编号（升序）</option>
+          <option value="version-desc">配置版本（高→低）</option>
+        </select>
+      </label>
+      <button type="button" class="btn btn-secondary btn-sm" @click="resetFilters()">重置筛选</button>
+    </section>
+
+    <!-- 全局三态：loading 骨架 / error 重试 / empty 引导 -->
+    <section class="state-block loading-block" role="status" aria-live="polite" x-show="loading" x-cloak>
+      <p class="state-label">正在读取终端列表…</p>
+      <div class="skeleton-table" aria-hidden="true">
+        <template x-for="i in 5" :key="i">
+          <div class="skeleton-row"><span class="sk sk-id"></span><span class="sk sk-cell"></span><span class="sk sk-cell"></span><span class="sk sk-cell"></span><span class="sk sk-cell"></span><span class="sk sk-chip"></span></div>
+        </template>
+      </div>
+    </section>
+
+    <section class="state-block error-block" role="alert" x-show="error && !loading" x-cloak>
+      <svg class="icon icon-lg" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <h2>列表加载失败</h2>
+      <p class="error-code" x-text="error.code"></p>
+      <p class="error-reason" x-text="error.reason"></p>
+      <button type="button" class="btn btn-primary" @click="retry()">
+        <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>重试
+      </button>
+    </section>
+
+    <section class="state-block empty-block" x-show="!loading && !error && totalVisible === 0" x-cloak>
+      <svg class="icon icon-xl" aria-hidden="true"><use href="#i-empty"></use></svg>
+      <h2>还没有接入记录</h2>
+      <p>点击右上角「接入终端」导入 manifest YAML，即可开始 5 段接入流水线。</p>
+      <a class="btn btn-primary" href="/enroll.html">接入终端</a>
+    </section>
+
+    <!-- 五组状态分栏；顺序与 handlers_endpoint.go 的 allStates 一致 -->
+    <div class="groups" x-show="!loading && !error && totalVisible > 0" x-cloak>
+      <template x-for="g in states" :key="g.key">
+        <section class="group" :class="g.key" :data-state="g.key" x-show="visibleGroups[g.key].length">
+          <h2 class="group-head">
+            <span class="group-dot" aria-hidden="true"></span>
+            <span x-text="g.label"></span>
+            <span class="count num" x-text="visibleGroups[g.key].length">0</span>
+          </h2>
+          <div class="table-wrap">
+            <table class="endpoint-table">
+              <caption class="sr-only" x-text="g.label + '终端列表'"></caption>
+              <thead>
+                <tr>
+                  <th scope="col">终端编号 / 序列号</th>
+                  <th scope="col">科室</th>
+                  <th scope="col">类别</th>
+                  <th scope="col">当前状态</th>
+                  <th scope="col" class="num-col">最近心跳</th>
+                  <th scope="col" class="num-col">配置版本</th>
+                  <th scope="col">告警</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="row in visibleGroups[g.key]" :key="row.endpoint_id">
+                  <tr class="endpoint-row" :aria-label="row.endpoint_id + ' ' + g.label">
+                    <td class="id-cell">
+                      <a class="id-link" :href="'/templates/detail.html?id=' + encodeURIComponent(row.endpoint_id)" x-text="row.endpoint_id"></a>
+                      <span class="serial num" x-text="row.serial_no || '—'"></span>
+                    </td>
+                    <td x-text="row.department || '未分配'"></td>
+                    <td x-text="row.endpoint_class || '—'"></td>
+                    <td>
+                      <span class="status-chip" :class="g.key" role="status" aria-live="polite" :aria-busy="g.key === 'checking' ? 'true' : 'false'" :aria-pressed="g.key === 'connected' ? 'true' : 'false'">
+                        <span class="chip-dot" aria-hidden="true"></span><span x-text="g.label"></span>
+                      </span>
+                    </td>
+                    <td class="num num-col" x-text="row.last_seen_at || '尚未上线'"></td>
+                    <td class="num num-col" x-text="row.endpoint_config_version || row.config_version || '—'"></td>
+                    <td>
+                      <span class="alert-flag" :class="row.alert ? 'has-alert' : 'no-alert'">
+                        <svg class="icon" aria-hidden="true"><use :href="row.alert ? '#i-warning' : '#i-check'"></use></svg>
+                        <span x-text="row.alert ? '有告警' : '正常'"></span>
+                      </span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <!-- 组内空态：该分组被筛空时给出明确文案，而非空白 -->
+          <div class="group-empty" x-show="rawGroups[g.key].length && !visibleGroups[g.key].length">
+            当前筛选条件下「<span x-text="g.label"></span>」分组无匹配终端，试试调整筛选条件。
+          </div>
+        </section>
+      </template>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <span>终端配置接入管家 · 信息科工作台</span>
+    <span>数据来自 endpoint_registry · 心跳 30s 刷新</span>
+  </footer>
+
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+  <script src="/static/list.js" defer></script>
+</body>
+</html>

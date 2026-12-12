@@ -1,0 +1,151 @@
+# 院规守卫规则 DSL (T24)
+# ---------------------------------------------------------------------------
+# 与 endpoint_classify.yaml 同因：以 JSON 语法（YAML 1.2 合法子集）书写，
+# 扩展名保留 .yaml，加载器剥离 '#' 整行注释后走 encoding/json，离线零依赖。
+#
+# policy_version : 规则文件版本，随 config_event 落盘；可加载旧版文件回滚
+# default_action : 未命中任何规则时的兜底动作
+# category       : 规则分类标签，便于面板按"摄像头/外发白名单/医保前置机"过滤
+# when[]         : 条件数组，全部满足(AND)才算命中
+#   field : 字段路径，支持点号嵌套（department.camera_approved）；也支持直接平铺键
+#   op    : eq/neq/exists/not_exists/in/not_in/contains/not_contains/
+#           gt/gte/lt/lte/matches_cidr/any_not_in_cidrs/all_in_cidrs
+#   value : 比较值
+# action         : allow / deny / require_ack
+# reason         : 院内可读理由，支持 {field.path} 占位符渲染
+# ---------------------------------------------------------------------------
+{
+  "policy_version": "2.1.0",
+  "default_action": "allow",
+  "default_reason": "未命中任何院规禁止项，按默认策略放行（规则版本 {policy_version}）",
+  "hospital_cidrs": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"],
+  "medicare_cidrs": ["10.99.0.0/16"],
+  "rules": [
+    {
+      "id":"P01",
+      "category":"camera",
+      "description":"科室不同意开摄像头则该科室终端一律 deny",
+      "when":[
+        {"field":"department.camera_approved","op":"eq","value":false},
+        {"field":"config.camera_enabled","op":"eq","value":true}
+      ],
+      "action":"deny",
+      "reason":"科室 {department.name} 未同意开启摄像头，该科室所有终端一律禁止开启摄像头（院规 {rule_id}）。"
+    },
+    {
+      "id":"P02",
+      "category":"camera",
+      "description":"摄像头开启需人工二次确认且不得留存人脸图像",
+      "when":[
+        {"field":"config.camera_enabled","op":"eq","value":true}
+      ],
+      "action":"require_ack",
+      "reason":"终端开启了摄像头，需信息科二次确认；院规要求摄像头一律关闭且人脸数据不得上传留存（院规 {rule_id}）。"
+    },
+    {
+      "id":"P03",
+      "category":"camera",
+      "description":"摄像头关闭状态直接放行",
+      "when":[
+        {"field":"config.camera_enabled","op":"eq","value":false}
+      ],
+      "action":"allow",
+      "reason":"摄像头处于关闭状态，符合院规（院规 {rule_id}）。"
+    },
+    {
+      "id":"P04",
+      "category":"medicare_prepos",
+      "description":"非医保前置机终端禁止填写医保读卡器地址",
+      "when":[
+        {"field":"terminal_role","op":"neq","value":"medicare_prepos"},
+        {"field":"config.medicare_reader_addr","op":"exists"}
+      ],
+      "action":"deny",
+      "reason":"非医保前置机终端禁止填写医保读卡器地址，请删除该字段或改由医保前置机专用终端接入（院规 {rule_id}）。"
+    },
+    {
+      "id":"P05",
+      "category":"medicare_prepos",
+      "description":"医保前置机填写医保读卡器地址需二次确认",
+      "when":[
+        {"field":"terminal_role","op":"eq","value":"medicare_prepos"},
+        {"field":"config.medicare_reader_addr","op":"exists"}
+      ],
+      "action":"require_ack",
+      "reason":"医保前置机终端填写了医保读卡器地址，需信息科确认访问段与登记一致后方可生效（院规 {rule_id}）。"
+    },
+    {
+      "id":"P06",
+      "category":"medicare_prepos",
+      "description":"医保前置机访问医保专网段需二次确认",
+      "when":[
+        {"field":"terminal_role","op":"eq","value":"medicare_prepos"},
+        {"field":"config.egress_target","op":"matches_cidr","value":"10.99.0.0/16"}
+      ],
+      "action":"require_ack",
+      "reason":"医保前置机正在访问医保专网访问段 10.99.0.0/16，需信息科确认后放行（院规 {rule_id}）。"
+    },
+    {
+      "id":"P07",
+      "category":"egress_whitelist",
+      "description":"外发访问只允许院内白名单网段，越界即 deny",
+      "when":[
+        {"field":"config.egress_allowlist","op":"any_not_in_cidrs","value":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8"]}
+      ],
+      "action":"deny",
+      "reason":"外发访问地址超出院内白名单网段，禁止提交（院规 {rule_id}）。"
+    },
+    {
+      "id":"P08",
+      "category":"egress_whitelist",
+      "description":"非医保前置机访问医保专网访问段需二次确认",
+      "when":[
+        {"field":"terminal_role","op":"neq","value":"medicare_prepos"},
+        {"field":"config.egress_target","op":"matches_cidr","value":"10.99.0.0/16"}
+      ],
+      "action":"require_ack",
+      "reason":"非医保前置机终端访问医保专网访问段 10.99.0.0/16，需信息科确认后放行（院规 {rule_id}）。"
+    },
+    {
+      "id":"P09",
+      "category":"egress_whitelist",
+      "description":"外发地址全部落在院内白名单网段则放行",
+      "when":[
+        {"field":"config.egress_allowlist","op":"all_in_cidrs","value":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8"]}
+      ],
+      "action":"allow",
+      "reason":"外发访问地址均在院内白名单网段内，符合院规（院规 {rule_id}）。"
+    },
+    {
+      "id":"P10",
+      "category":"camera",
+      "description":"摄像头人脸数据上传一律 deny",
+      "when":[
+        {"field":"config.camera_face_upload","op":"eq","value":true}
+      ],
+      "action":"deny",
+      "reason":"院规禁止上传或留存人脸图像，该终端配置了人脸数据上传，必须关闭（院规 {rule_id}）。"
+    },
+    {
+      "id":"P11",
+      "category":"general",
+      "description":"打印终端开启外发需二次确认",
+      "when":[
+        {"field":"manifest.peripherals","op":"contains","value":"printer"},
+        {"field":"config.egress_allowlist","op":"exists"}
+      ],
+      "action":"require_ack",
+      "reason":"打印终端配置了外发访问，需信息科确认打印数据外发范围（院规 {rule_id}）。"
+    },
+    {
+      "id":"P12",
+      "category":"general",
+      "description":"常规终端未命中禁止项则放行",
+      "when":[
+        {"field":"endpoint_class","op":"in","value":["self_service","checkup","print","iot"]}
+      ],
+      "action":"allow",
+      "reason":"常规终端未命中院规禁止项，按默认策略放行（院规 {rule_id}）。"
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "contract_id": "mdm-rest-v1",
+  "system": "终端管理平台 / MDM（MDM_*）",
+  "status": "样例契约：按 spec §6 与公开 REST 通用模型录制，供 T29 出站客户端按契约开发",
+  "source": {
+    "spec": "spec.md §6 集成面 / §3.1 endpoint_registry / §7 开源对照",
+    "implementation": "internal/gateway/mdm.go（Policy / MDMDevice 结构体）",
+    "vendor_doc_note": "字段名取自本项目 spec 与 MDM/Intune 类产品的公开 REST 通用字段模型；真实厂商的实际路径、分页参数与策略键以对接时抓包核定后更新本文件。本样例中的 SAMPLE-* 标识均为脱敏占位符。",
+    "field_provenance": {
+      "endpoint_id": "spec.md §3.1；与注册表一致的 sha256 三键指纹",
+      "camera_disabled": "spec §4 触发 B / task T24 院规守卫；摄像头开关策略键",
+      "peripherals_allowlist": "spec §4 触发 B / task T24；外设白名单策略键",
+      "ip_whitelist": "spec §4 触发 B / task T24；医保前置机访问段 / 外发 IP 白名单",
+      "mdm_status": "task T29 对账；MDM 侧设备状态",
+      "mdm_ref": "spec.md §3.1；本项目本地引用字段"
+    }
+  },
+  "transport": {
+    "base_url_env": "MDM_BASE_URL",
+    "token_env": "MDM_TOKEN",
+    "tls": "HTTPS",
+    "authentication": "Authorization: Bearer <MDM_TOKEN>",
+    "timeout_seconds": 10,
+    "retry_policy": "仅 5xx / 429 / 网络超时最多重试 3 次（指数退避 + 抖动）；401 / 403 / 其他 4xx 不重试"
+  },
+  "conventions": {
+    "request_content_type": "application/json",
+    "response_content_type": "application/json",
+    "policy_version": "策略随 config_event.requires_v 落盘；推送失败时 applied_at 保持 NULL"
+  },
+  "endpoints": [
+    {
+      "name": "PatchPolicy",
+      "purpose": "下发策略：摄像头开关 / 外设白名单 / 外发 IP 段（spec §6）",
+      "method": "PATCH",
+      "path": "/api/v1/devices/{endpoint_id}/policy",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization", "Content-Type"],
+        "path_parameters": {"endpoint_id": "64 位 sha256 十六进制"},
+        "required_fields": ["camera_disabled", "peripherals_allowlist", "ip_whitelist"],
+        "field_rules": {
+          "camera_disabled": "boolean；true = 关闭摄像头（院规 deny 时强制 true）",
+          "peripherals_allowlist": "string[]；外设型号/类白名单，空数组表示全禁",
+          "ip_whitelist": "string[]；CIDR 或 IP 段，医保前置机访问段在此登记"
+        },
+        "example": {
+          "camera_disabled": true,
+          "peripherals_allowlist": ["barcode-scanner", "printer"],
+          "ip_whitelist": ["10.20.0.0/16", "172.16.31.0/24"]
+        }
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["code", "endpoint_id", "applied"],
+          "example": {
+            "code": 0,
+            "message": "ok",
+            "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+            "applied": true,
+            "policy_version": "1.0.0"
+          }
+        },
+        "errors": [
+          {
+            "status": 401,
+            "code": "MDM_401",
+            "semantics": "token 无效/过期：不重试；记 auth_denied 并推面板红条",
+            "source": "gateway/mdm.go ErrMDMAuthDenied"
+          },
+          {
+            "status": 403,
+            "code": "MDM_403",
+            "semantics": "无权改策略：不重试；同上落 auth_denied",
+            "source": "gateway/mdm.go"
+          },
+          {
+            "status": 404,
+            "code": "MDM_404",
+            "semantics": "设备不存在：记 stale_ref，不自动删除本地注册行",
+            "source": "task T29 对账语义"
+          },
+          {
+            "status": 409,
+            "code": "MDM_409",
+            "semantics": "策略版本冲突：触发对账，按 config_event 链重试",
+            "source": "task T29"
+          },
+          {
+            "status": 500,
+            "code": "MDM_5XX",
+            "semantics": "退避重试上限 3 次；失败写 reconcile_event 而非静默，applied_at 保持 NULL",
+            "source": "gateway/mdm.go RecordReconcileFailure / spec §5"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ListDevices",
+      "purpose": "周期对账：全量拉取 MDM 设备列表（spec §6）",
+      "method": "GET",
+      "path": "/api/v1/devices",
+      "request": {
+        "content_type": "application/json",
+        "required_headers": ["Authorization"],
+        "query_parameters": {
+          "page": "可选；从 1 起，跨页拉取直到 has_more=false（task T29）",
+          "page_size": "可选；默认 100"
+        },
+        "body": null
+      },
+      "response": {
+        "success": {
+          "status": 200,
+          "content_type": "application/json",
+          "required_fields": ["devices", "has_more"],
+          "example": {
+            "code": 0,
+            "devices": [
+              {
+                "endpoint_id": "7a556b3d595436493b7d55a532ea5388a1158e877265f570411ce1388d769d1c",
+                "mdm_status": "connected",
+                "last_checked_at": "2026-10-22T09:15:00.000Z",
+                "note": ""
+              }
+            ],
+            "has_more": false
+          },
+          "reconcile_diff_kinds": {
+            "source": "task T29",
+            "values": ["platform_extra", "local_missing", "mdm_ref_drift", "policy_version_behind"]
+          }
+        },
+        "errors": [
+          {"status": 401, "code": "MDM_401", "semantics": "token 失效 → auth_denied，不重试"},
+          {"status": 403, "code": "MDM_403", "semantics": "无查询权限 → auth_denied，不重试"},
+          {"status": 500, "code": "MDM_5XX", "semantics": "连续失败标 unknown 而非 local_missing（不误判删除），写 reconcile_event"}
+        ]
+      }
+    }
+  ]
+}

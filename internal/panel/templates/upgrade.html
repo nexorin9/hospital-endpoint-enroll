@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  templates/upgrade.html — MIN_CONFIG_VERSION 不兼容时的升级页（T34）
+
+  不再是「一句无法操作的红字」：
+    - 列出 solver 给出的 missingFields 与 migrationHints；
+    - 列出受影响终端数与清单（来自 /api/v1/endpoints）；
+    - 两个可执行入口：升级服务器 / 查看受影响终端；
+    - loading 骨架 / empty 空态 / error 重试三态齐备。
+
+  数据源优先级：window.UPGRADE_DATA（服务端注入）> URL query > sessionStorage
+  'upgrade.pin' > GET /api/v1/endpoint-registry/settings。
+  旧版 internal/panel/upgrade.html 保持不动，向后兼容既有链接。
+-->
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>配置版本需要升级 · 终端配置接入管家</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/policy.css">
+</head>
+<body x-data="upgradePage()" x-init="init()">
+
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-empty" viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l2-4h12l2 4M9 11h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="brand"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><h1>配置版本需要升级</h1></div>
+    <a class="btn btn-secondary btn-sm" href="/templates/list.html">返回终端列表</a>
+  </header>
+
+  <main class="page">
+    <noscript>
+      <div class="notice notice-warning" role="status">
+        当前浏览器未启用 JavaScript：本页无法读取服务端版本门限与受影响终端清单。
+        请致电信息科内线 8001，报上本机序列号，由信息科核对 MIN_CONFIG_VERSION 后推送升级包。
+      </div>
+    </noscript>
+
+    <section class="card hero">
+      <h2>当前配置版本低于院内门限，写操作暂不可用</h2>
+      <p class="hero-meta">
+        本机当前版本 <code class="num" x-text="currentVersion"></code>，
+        接入要求 <code class="num" x-text="requiredVersion"></code>。
+        升级完成前，接入、改配与回滚都会被服务端拒绝。
+      </p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" @click="requestUpgrade()" :disabled="upgrading" :aria-busy="upgrading ? 'true' : 'false'">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+          <span x-text="upgrading ? '正在提交升级请求…' : '升级服务器'"></span>
+        </button>
+        <a class="btn btn-secondary" href="/templates/list.html?state=disconnected">
+          <svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg>查看受影响终端
+        </a>
+      </div>
+    </section>
+
+    <!-- 三态 -->
+    <section class="card state-block" role="status" aria-live="polite" x-show="loading" x-cloak>
+      <p class="state-label">正在读取版本门限与受影响终端…</p>
+      <div class="sk sk-line"></div><div class="sk sk-line"></div><div class="sk sk-line"></div>
+    </section>
+    <section class="card state-block error-block" role="alert" x-show="error && !loading" x-cloak>
+      <svg class="icon icon-lg" aria-hidden="true"><use href="#i-alert"></use></svg>
+      <h2>升级信息加载失败</h2>
+      <p class="error-code num" x-text="error.code"></p>
+      <p class="error-reason" x-text="error.reason"></p>
+      <button type="button" class="btn btn-primary" @click="loadAll()"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>重试</button>
+    </section>
+
+    <div x-show="!loading && !error" x-cloak>
+      <section class="card" aria-labelledby="missing-title">
+        <h2 class="card-title" id="missing-title">缺失字段 <span class="count num" x-text="missingFields.length"></span></h2>
+        <p class="hint">下列字段未达到 <span class="num" x-text="requiredVersion"></span> 要求，需由信息科在升级包中补齐。</p>
+        <ul class="chip-list">
+          <template x-for="(f, i) in missingFields" :key="i"><li class="chip num" x-text="f"></li></template>
+        </ul>
+        <p class="group-empty" x-show="!missingFields.length">未检出缺失字段，可直接执行升级。</p>
+      </section>
+
+      <section class="card" aria-labelledby="migration-title">
+        <h2 class="card-title" id="migration-title">迁移提示 <span class="count num" x-text="migrationHints.length"></span></h2>
+        <ol class="hint-list">
+          <template x-for="(h, i) in migrationHints" :key="i">
+            <li x-text="typeof h === 'string' ? h : (h.title || h.text || JSON.stringify(h))"></li>
+          </template>
+        </ol>
+        <p class="group-empty" x-show="!migrationHints.length">暂无迁移提示。</p>
+      </section>
+
+      <section class="card" aria-labelledby="affected-title">
+        <div class="card-title-row">
+          <h2 class="card-title" id="affected-title">受影响终端 <span class="count num" x-text="affectedEndpoints.length"></span></h2>
+          <a class="btn btn-ghost btn-sm" href="/templates/list.html?state=disconnected">在列表中查看<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+        </div>
+        <div class="state-block empty-block" x-show="!affectedEndpoints.length">
+          <svg class="icon icon-xl" aria-hidden="true"><use href="#i-empty"></use></svg>
+          <h3>没有受影响的终端</h3>
+          <p>当前台账中未发现低于门限的终端，升级后即可恢复全部写操作。</p>
+        </div>
+        <table class="affected-table" x-show="affectedEndpoints.length">
+          <caption class="sr-only">受影响终端清单</caption>
+          <thead><tr><th scope="col">终端编号</th><th scope="col">类别</th><th scope="col" class="num-col">当前版本</th><th scope="col">状态</th></tr></thead>
+          <tbody>
+            <template x-for="ep in affectedEndpoints" :key="ep.endpoint_id">
+              <tr>
+                <td class="num"><a :href="'/templates/detail.html?id=' + encodeURIComponent(ep.endpoint_id)" x-text="ep.endpoint_id"></a></td>
+                <td x-text="ep.endpoint_class || '—'"></td>
+                <td class="num num-col" x-text="ep.config_version || ep.endpoint_config_version || '—'"></td>
+                <td x-text="ep.current_state || '—'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <div class="toast-stack" role="status" aria-live="polite" x-show="toast.visible" x-cloak>
+      <div class="toast" :class="toast.kind"><span x-text="toast.message"></span></div>
+    </div>
+  </main>
+
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+  <script src="/static/policy.js" defer></script>
+</body>
+</html>

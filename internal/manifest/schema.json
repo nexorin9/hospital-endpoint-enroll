@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chaosforge.dev/schemas/endpoint-manifest.v1.json",
+  "title": "HospitalEndpointManifest",
+  "description": "Schema for an endpoint manifest emitted by the bastion host during enrollment. Validates endpoint_class, peripherals and ip_whitelist; manifest.ConfigSchemaVersion is validated separately by InferEndpointManifest against the binary's requires_v.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "endpoint_class",
+    "config_schema_version",
+    "peripherals",
+    "ip_whitelist"
+  ],
+  "properties": {
+    "endpoint_class": {
+      "type": "string",
+      "enum": ["self_service", "checkup", "print", "iot"],
+      "description": "Category of the endpoint, drives the transform strategy in pipeline §3-§4."
+    },
+    "config_schema_version": {
+      "type": "string",
+      "description": "Semver string (e.g. 1.4.0) describing the manifest schema this payload was authored against. Cross-checked by InferEndpointManifest against PipelineOptions.Requires."
+    },
+    "peripherals": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Peripheral inventory reported by the bastion host (card_reader / thermal_printer / camera_disabled / wide_screen / face_camera / fingerprint_reader / label_printer / lcd_small / ble_bridge / barcode_reader / etc)."
+    },
+    "ip_whitelist": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-fA-F:./]+$",
+        "description": "Outbound IP/CIDR allow-list for this endpoint. Strings in CIDR or IPv6 notation; hex (MAC) is permitted by the regex for management-plane segments."
+      },
+      "description": "Egress allow-list for this endpoint. Pushed to MDM at PATCH time; informational at enroll time."
+    },
+    "os": {
+      "type": "string",
+      "description": "OS family string reported by the bastion host (informational)."
+    },
+    "cpu": {
+      "type": "string",
+      "description": "CPU model string reported by the bastion host (informational)."
+    },
+    "bastion_account": {
+      "type": "string",
+      "description": "Bastion account under which this endpoint is reachable. Plaintext here; only the SHA-256 prefix is persisted to endpoint_registry.bastion_account."
+    },
+    "bastion_ref": {
+      "type": "string",
+      "description": "Opaque bastion reference (e.g. URL path). Persisted verbatim to endpoint_registry.bastion_ref."
+    },
+    "mdm_ref": {
+      "type": "string",
+      "description": "Opaque MDM reference. Persisted verbatim to endpoint_registry.mdm_ref."
+    }
+  }
+}

@@ -1,0 +1,139 @@
+/*
+ * tokens.css — 终端配置接入管家 · 全站设计令牌（唯一色值来源）
+ * ---------------------------------------------------------------------------
+ * 硬约束（UIS/UI_BASELINE.md + plan.md §11）：
+ *   1. 颜色、字号、间距、圆角、阴影、动效时长一律在此以 CSS 自定义属性定义；
+ *      其它样式文件与 HTML 中禁止出现裸色值，只能 var(--token) 引用。
+ *   2. font-size 必须走 rem，因此字号令牌在 16px 根字号下换算为 rem 存储：
+ *      11px=0.6875rem / 12px=0.75rem / 13px=0.8125rem / 14px=0.875rem
+ *      16px=1rem / 20px=1.25rem / 24px=1.5rem / 26px=1.625rem / 32px=2rem
+ *   3. 中文医疗语境语义色：danger=危险、warning=临界、success=通过、info=说明，
+ *      不使用股市红涨绿跌的含义；状态同时以文字/图标承载，不靠颜色单独表意。
+ *   4. 保留 plan.md §11 的 --fs-* / --sp-* 别名，便于旧文案对照，值改为 rem。
+ */
+:root {
+  /* ---------- 字体栈 ---------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* ---------- 字号阶梯（rem，14px 基数） ---------- */
+  --text-2xs: 0.6875rem;   /* 11px 辅助标记 */
+  --text-xs: 0.75rem;      /* 12px 表头 */
+  --text-sm: 0.8125rem;    /* 13px 表格正文 */
+  --text-base: 0.875rem;   /* 14px 正文 */
+  --text-lg: 1rem;         /* 16px 区块标题 */
+  --text-xl: 1.25rem;      /* 20px 小节标题 */
+  --text-2xl: 1.625rem;    /* 26px 页面主标题 */
+  --text-3xl: 2rem;        /* 32px 概览数字 */
+  /* plan.md §11 兼容别名 */
+  --fs-xs: var(--text-xs);
+  --fs-sm: var(--text-base);
+  --fs-md: var(--text-lg);
+  --fs-lg: var(--text-xl);
+  --fs-xl: var(--text-2xl);
+
+  /* ---------- 字重（中文只用 400/500/600） ---------- */
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-bold: 600;
+
+  /* ---------- 行高 ---------- */
+  --lh-title: 1.25;
+  --lh-body: 1.5;
+  --lh-table: 1.35;
+  --lh-num: 1.1;
+
+  /* ---------- 中性色阶 ---------- */
+  --n-0: #FFFFFF;
+  --n-100: #F5F7FA;
+  --n-300: #D8DEE7;
+  --n-600: #5B6675;
+  --n-900: #1B2430;
+  --page-bg: #F7F8F8;
+  --card-bg: #FFFFFF;
+  --border: #E3E7EA;
+  --text-primary: #1A1F24;
+  --text-secondary: #5B6670;
+  --text-placeholder: #98A2AC;
+
+  /* ---------- 品牌主色 ---------- */
+  --brand-050: #EAF1FB;
+  --brand-600: #1F5FBF;
+  --brand-700: #17488F;
+
+  /* ---------- 语义四色（中文医疗语义） ---------- */
+  --success: #067647;
+  --success-bg: #ECFDF3;
+  --success-border: #ABEFC6;
+  --warning: #B54708;
+  --warning-bg: #FFFAEB;
+  --warning-border: #FEDF89;
+  --danger: #B42318;
+  --danger-bg: #FEF3F2;
+  --danger-border: #FDA29B;
+  --info: #175CD3;
+  --info-bg: #EFF4FF;
+  --info-border: #B2DDFF;
+  --color-ring: var(--brand-600);
+
+  /* ---------- 间距（4 基数 / 8 主格） ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --sp-1: var(--space-2);   /* plan §11:8px */
+  --sp-2: var(--space-4);   /* plan §11:16px */
+  --sp-3: var(--space-6);   /* plan §11:24px */
+  --sp-4: var(--space-8);   /* plan §11:32px */
+  --sp-6: var(--space-10);  /* plan §11:48px → 以 40px 主格对齐 */
+
+  /* ---------- 布局尺寸 ---------- */
+  --layout-sidebar: 15rem;
+  --content-max: 80rem;
+  --toolbar-h: 3.5rem;
+  --row-h: 2.25rem;
+  --row-h-compact: 2rem;
+  --row-h-click: 2.75rem;
+  --head-h: 2.5rem;
+  --target-min: 1.5rem;
+
+  /* ---------- 圆角 ---------- */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+  --hairline: 1px;
+
+  /* ---------- 阴影 ---------- */
+  --shadow-1: 0 1px 2px rgba(27, 36, 48, .08);
+  --shadow-2: 0 4px 12px rgba(27, 36, 48, .12);
+  --overlay: rgba(27, 36, 48, .45);
+
+  /* ---------- 动效 ---------- */
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 240ms;
+  --dur-4: 320ms;
+  --ease-in: cubic-bezier(.2, .8, .2, 1);
+  --ease-out: cubic-bezier(.4, 0, 1, 1);
+  --ease-move: ease-in-out;
+  --press-shift: 1px;
+
+  /* ---------- toast ---------- */
+  --toast-timeout: 4s;
+}
+
+/* 降低动效偏好：时长归零，仅保留透明度（不位移、不缩放）。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+    --dur-4: 0ms;
+    --press-shift: 0px;
+  }
+}
